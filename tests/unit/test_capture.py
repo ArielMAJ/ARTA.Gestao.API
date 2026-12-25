@@ -158,3 +158,10 @@ def test_schema_follows_the_forms():
     assert fields["form"]["enum"] == ["Guincho", "Táxi", "Socorro e resgate"]
     assert fields["f_km"]["type"] == "number"
     assert "f_passengers" in fields
+
+
+def test_another_rate_does_not_hide_a_misread_digit():
+    """105.00 of difference is also 21 km of dirt, at 5.00 each."""
+    one = draft(**{**TRIP, "f_km": 310}, f_dirt_km_rate=5, written_total=1250)
+    assert one.problems == ["TOTAL_DIFFERENT"]
+    assert "dirt_km" not in one.fields["values"]

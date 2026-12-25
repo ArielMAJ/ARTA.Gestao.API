@@ -279,6 +279,12 @@ def _find_quantity(draft: Draft, form: FormOut, written: str) -> bool:
         and line.quantity not in values
         and Decimal(str(values.get(line.rate or "", 0)))
     ]
+    # With another one written, the difference can be a misread digit of that one
+    if any(
+        line.kind is LineKind.PER_UNIT and line.quantity in values
+        for line in form.lines
+    ):
+        return False
     has_base = any(
         line.kind is LineKind.FIXED and line.amount in values for line in form.lines
     )
