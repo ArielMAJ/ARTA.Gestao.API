@@ -1,0 +1,61 @@
+# ARTA.Gestao.API
+
+Services and expenses of small companies. Each company chooses what it writes down and how its prices are made, and AI
+reads its notebook, its voice messages and what it gets on WhatsApp.
+
+It is made with FastAPI, Postgres (SQLAlchemy and Alembic) and Redis, and reads with Gemini. The app is
+[ARTA.Gestao.WEB](https://github.com/ArielMAJ/ARTA.Gestao.WEB).
+
+- How the parts fit together: [docs/architecture.md](docs/architecture.md)
+- The AI: how it reads, what it can do and how it is measured: [docs/ai.md](docs/ai.md)
+
+## Start
+
+The whole system, with logins, emails and the app, starts with one command in
+[ARTA.Gestao.Sys](https://github.com/ArielMAJ/ARTA.Gestao.Sys). Begin there.
+
+Only this API, its database and Redis:
+
+```bash
+make up          # http://localhost:5001/health
+```
+
+To change the code, with [uv](https://docs.astral.sh/uv/):
+
+```bash
+make install
+make test-database   # only the first time
+make check           # format, lint and tests
+make run
+```
+
+`make` shows the other commands.
+
+## What it does
+
+| | |
+|---|---|
+| Companies | Registered by CNPJ (its check digits, also of the ones with letters). Each one only sees its own data, and the database enforces it |
+| People | Administrator, full access, or only their own services and the ones that were shared with them |
+| Forms | Each company makes its own: the fields, and the lines of the price. Towing and taxi is the suggestion to begin with |
+| Prices | What was agreed with each insurer or customer comes filled in, and can be changed in each service |
+| AI | Photos, audios and texts become drafts to confirm. An assistant answers with the data of the company |
+| MCP | Claude, Gemini and other assistants use the data of the company, with what the person allows |
+| Platform | Admins see every company without changing anything, and each visit is shown to it. They turn features on and off |
+
+## Settings
+
+They are in [.env.example](.env.example), with what each one does. Without `ARTA_SSO_URL` nobody can log in, and without
+`ARTA_FLAGS_URL` everything that can be turned off is off.
+
+| Feature flag | What stops when it is off |
+|---|---|
+| `emails` | Every email. Nobody has to confirm the address, choosing another password disappears, and invitations go by link |
+| `ai-capture` | Reading photos, audios and texts |
+| `ai-assistant` | The assistant in the app |
+| `mcp` | The connections of other assistants, also the ones that already exist |
+
+## Releases
+
+Branches go to `dev`, and `release/x.y.z` goes from `dev` to `main`, which is production, on Vercel. The version is in
+`pyproject.toml` and in `src/config/env.py`. After changing `uv.lock`, run `make requirements`.
