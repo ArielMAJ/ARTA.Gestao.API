@@ -53,6 +53,48 @@ class TokenOut(Output):
     expires_at: datetime
 
 
+class ArtaLogin(Output):
+    authorize_url: str
+    client_id: str
+
+
+class LoginMethods(Output):
+    """The types of login that are on."""
+
+    password: bool
+    arta: ArtaLogin | None = None
+    """Where to send the person"""
+
+
+class ArtaCodeIn(Input):
+    """What came back from the ARTA account, and what only who began it has (PKCE)."""
+
+    code: Annotated[str, Field(min_length=20, max_length=100)]
+    verifier: Annotated[str, Field(pattern=r"^[A-Za-z0-9._~-]{43,128}$")]
+
+
+class ArtaTicketIn(Input):
+    ticket: Annotated[str, Field(min_length=20, max_length=100)]
+    password: Annotated[str, Field(min_length=1, max_length=128)]
+
+
+class ArtaAnswer(Output):
+    """The login, or a ticket to send with the password of the account that is here."""
+
+    access_token: str | None = None
+    expires_at: datetime | None = None
+    missing: str | None = None
+    ticket: str | None = None
+    email: str | None = None
+
+
+class ConnectedLogins(Output):
+    """How the person can come back."""
+
+    arta: bool
+    has_password: bool
+
+
 Color = Literal["blue", "teal", "green", "amber", "orange", "red", "purple", "graphite"]
 
 

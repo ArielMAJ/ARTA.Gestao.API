@@ -9,3 +9,6 @@ coverage.xml
 # Real pages have names, phones and plates of people
 evals/private/
 evals/reports/
+
+# What a local Redis saves
+*.rdb

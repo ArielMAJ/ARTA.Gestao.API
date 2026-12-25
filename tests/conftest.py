@@ -33,7 +33,7 @@ from sqlalchemy import text
 from src.ai import models
 from src.app import get_app
 from src.database.engine import engine
-from src.services import access, arta, features
+from src.services import access, arta, arta_login, features
 from src.utils import rate_limits
 
 ids = count(100)
@@ -49,6 +49,9 @@ class World:
         self.emails: list[dict] = []
         self.answers: list[dict | int] = []
         self.asked: list[dict] = []
+        self.sso: dict[str, httpx.Response] = {}
+        """What ARTA.SSO answers in other addresses"""
+        self.sent_to_sso: list[tuple[str, dict, str]] = []
 
     def turn_on(self, key: str) -> None:
         self.on.add(key)
@@ -90,6 +93,10 @@ class World:
         token = request.headers.get("authorization", "").removeprefix("Bearer ")
         if request.url.path == "/user/languages":
             return httpx.Response(200, json={"languages": {}})
+        if found := self.sso.get(request.url.path):
+            body = json.loads(request.content) if request.content else {}
+            self.sent_to_sso.append((request.url.path, body, token))
+            return found
         person = self.people.get(token)
         if not person:
             problem = [{"type": "replaced" if token == "old" else "x", "msg": "x"}]
@@ -141,6 +148,7 @@ def world(monkeypatch) -> World:
     monkeypatch.setattr(models, "_provider", gateway)
     for memory in (features._answers, rate_limits._memory, access._seen):
         memory.clear()
+    arta_login.forget_methods()
     return world
 
 
