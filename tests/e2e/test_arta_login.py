@@ -20,9 +20,12 @@ def refused(status: int, type: str = "x") -> httpx.Response:
 async def test_the_types_of_login(client_of, world):
     nobody = client_of(None)
     arta = {"authorize_url": "https://sso.test/oauth/authorize", "client_id": "gestao"}
-    world.sso["/auth/methods"] = ok(methods=["password", "arta"], arta=arta)
+    google = {"authorize_url": "https://sso.test/external/google", "client_id": "x"}
+    world.sso["/auth/methods"] = ok(
+        methods=["password", "arta", "google"], arta=arta, google=google
+    )
     found = (await nobody.get("/auth/methods")).json()
-    assert found == {"password": True, "arta": arta}
+    assert found == {"password": True, "arta": arta, "google": google, "apple": None}
     # Everyone who opens the page asks for it, and ARTA.SSO only hears it once
     await nobody.get("/auth/methods")
     assert len(world.sent_to_sso) == 1
@@ -32,7 +35,12 @@ async def test_the_types_of_login(client_of, world):
 async def test_the_page_of_the_login_opens_without_arta(client_of, world, answer):
     world.sso["/auth/methods"] = answer
     found = await client_of(None).get("/auth/methods")
-    assert found.json() == {"password": True, "arta": None}
+    assert found.json() == {
+        "password": True,
+        "arta": None,
+        "google": None,
+        "apple": None,
+    }
 
 
 async def test_logs_in_with_what_is_connected(client_of, world):
@@ -49,12 +57,16 @@ async def test_logs_in_with_what_is_connected(client_of, world):
     assert token == ""
 
 
-async def test_the_first_time_creates_the_account(client_of, world):
+@pytest.mark.parametrize("has_emails", [True, False])
+async def test_the_first_time_creates_the_account(client_of, world, has_emails):
+    if has_emails:
+        world.turn_on("emails")
     world.sso[OPEN] = ok(missing="account", ticket=TICKET, email="ana@example.com")
     world.sso[CREATE] = ok(**LOGIN)
     answer = (await client_of(None).post("/auth/arta", json=GIVEN)).json()
     assert (answer["access_token"], answer["ticket"]) == ("token-new", None)
-    assert world.sent_to_sso[1][:2] == (CREATE, {"ticket": TICKET})
+    sent = {"ticket": TICKET, "send_email": has_emails}
+    assert world.sent_to_sso[1][:2] == (CREATE, sent)
 
 
 async def test_an_account_that_exists_asks_for_its_password(client_of, world):
@@ -86,16 +98,28 @@ async def test_connects_only_the_account_that_is_logged_in(client_of, world):
 
 async def test_what_is_connected(client_of, world):
     nobody, client = client_of(None), client_of(world.add())
-    world.sso["/auth/external"] = ok(providers=["arta"], has_password=False)
+    world.sso["/auth/external"] = ok(
+        providers=["arta", "github", "google"], has_password=False
+    )
     assert (await nobody.get("/auth/arta")).status_code == 401
     found = (await client.get("/auth/arta")).json()
-    assert found == {"arta": True, "has_password": False}
+    assert found == {
+        "arta": True,
+        "providers": ["arta", "google"],
+        "has_password": False,
+    }
     path = "/auth/external/disconnect"
     world.sso[path] = refused(409, "only_login")
     kept = await client.post("/auth/arta/disconnect")
     assert (kept.status_code, kept.json()["error"]["code"]) == (409, "ONLY_LOGIN")
     world.sso[path] = httpx.Response(204)
     assert (await client.post("/auth/arta/disconnect")).status_code == 204
+    assert world.sent_to_sso[-1][1] == {"provider": "arta"}
+    google = {"provider": "google"}
+    gone = await client.post("/auth/arta/disconnect", json=google)
+    assert gone.status_code == 204 and world.sent_to_sso[-1][1] == google
+    wrong = await client.post("/auth/arta/disconnect", json={"provider": "password"})
+    assert wrong.status_code == 422
     assert (await nobody.post("/auth/arta/disconnect")).status_code == 401
 
 
@@ -104,6 +128,7 @@ async def test_what_is_connected(client_of, world):
     [
         (refused(400), 400, "ARTA_EXPIRED"),
         (refused(422), 400, "ARTA_EXPIRED"),
+        (refused(400, "no_email"), 400, "NO_EMAIL_THERE"),
         (refused(403, "method"), 403, "ARTA_OFF"),
         (refused(409, "connected"), 409, "ARTA_CONNECTED"),
         (refused(409), 400, "EMAIL_IN_USE"),

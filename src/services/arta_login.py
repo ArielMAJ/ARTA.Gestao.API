@@ -1,9 +1,11 @@
 """
-Logging in with the ARTA account, and connecting it to the account of this system, which
-stays the same. ARTA.SSO does both: here only passes what the person did.
+Logging in with ARTA, Google or Apple, and connecting them to the account of this
+system, which stays the same. ARTA.SSO does it all: here only passes what the person
+did, and nothing of Google or Apple ever comes here.
 """
 
 import time
+from typing import get_args
 
 import httpx
 from loguru import logger
@@ -15,11 +17,13 @@ from src.schemas.accounts import (
     ArtaLogin,
     ConnectedLogins,
     LoginMethods,
+    Provider,
     TokenOut,
 )
 from src.services.sso import _expect, _problem, _sso
 
 REMEMBER_SECONDS = 60
+PROVIDERS: tuple[str, ...] = get_args(Provider)
 RETURN_PAGE = "/login/arta"
 """Of the app. The same address is in the panel of ARTA.SSO"""
 
@@ -41,10 +45,10 @@ async def methods() -> LoginMethods:
     try:
         response = await _sso("GET", "/auth/methods")
         answer = response.raise_for_status().json()
-        arta = answer.get("arta")
+        places = {name: answer.get(name) for name in PROVIDERS}
         found = LoginMethods(
             password="password" in answer["methods"],
-            arta=ArtaLogin(**arta) if arta else None,
+            **{name: ArtaLogin(**place) for name, place in places.items() if place},
         )
     except (Unavailable, httpx.HTTPError, KeyError, TypeError, ValueError) as error:
         # The page of the login opens anyway, and says what is wrong when it is used
@@ -66,8 +70,10 @@ async def open_with(code: str, verifier: str, authorization: str = "") -> ArtaAn
     return ArtaAnswer(**await _ask("open", body, authorization))
 
 
-async def create(ticket: str) -> TokenOut:
-    return TokenOut(**await _ask("create", {"ticket": ticket}))
+async def create(ticket: str, send_email: bool) -> TokenOut:
+    """The email is to confirm the address, when the other account doesn't prove it."""
+    body = {"ticket": ticket, "send_email": send_email}
+    return TokenOut(**await _ask("create", body))
 
 
 async def connect(ticket: str, password: str) -> TokenOut:
@@ -79,16 +85,19 @@ async def connected(authorization: str) -> ConnectedLogins:
     response = await _sso("GET", "/auth/external", authorization=authorization)
     _expect(response, "/auth/external")
     answer = response.json()
+    providers = [name for name in answer["providers"] if name in PROVIDERS]
     return ConnectedLogins(
-        arta="arta" in answer["providers"], has_password=answer["has_password"]
+        arta="arta" in providers,
+        providers=providers,
+        has_password=answer["has_password"],
     )
 
 
-async def disconnect(authorization: str) -> None:
-    await _ask("disconnect", {"provider": "arta"}, authorization)
+async def disconnect(provider: str, authorization: str) -> None:
+    await _ask("disconnect", {"provider": provider}, authorization)
 
 
-async def _ask(what: str, body: dict[str, str], authorization: str = "") -> dict:
+async def _ask(what: str, body: dict[str, str | bool], authorization: str = "") -> dict:
     path = f"/auth/external/{what}"
     response = await _sso("POST", path, authorization=authorization, json=body)
     match response.status_code, _problem(response).get("type"):
@@ -100,6 +109,8 @@ async def _ask(what: str, body: dict[str, str], authorization: str = "") -> dict
             raise ApiError("Choose a password.", code="ONLY_LOGIN", status=409)
         case 409, _:
             raise ApiError("There is an account.", code="EMAIL_IN_USE")
+        case 400, "no_email":
+            raise ApiError("That account has no email.", code="NO_EMAIL_THERE")
         case 400 | 422, _:
             raise ApiError("This login doesn't work anymore.", code="ARTA_EXPIRED")
         case 403, _:

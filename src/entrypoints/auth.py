@@ -12,6 +12,7 @@ from src.schemas.accounts import (
     LoginIn,
     LoginMethods,
     NewPasswordIn,
+    ProviderIn,
     RegisterIn,
     TokenIn,
     TokenOut,
@@ -103,8 +104,8 @@ async def open_with_arta(
     authorization: Authorization = "",
 ) -> ArtaAnswer:
     """
-    Logs in with the ARTA account, and creates the one of here in the first time. With a
-    login, connects the ARTA account to it.
+    Logs in with ARTA, Google or Apple, and creates the account of here in the first
+    time. With a login, connects the other account to it.
     """
     await consume("login-address", address)
     if authorization:
@@ -113,7 +114,8 @@ async def open_with_arta(
     if answer.missing != "account" or not answer.ticket:
         return answer
     await consume("register", address)
-    login = await arta_login.create(answer.ticket)
+    send_email = await features.has(answer.email or "", features.EMAILS)
+    login = await arta_login.create(answer.ticket, send_email)
     return ArtaAnswer(access_token=login.access_token, expires_at=login.expires_at)
 
 
@@ -130,6 +132,8 @@ async def get_connected(_: AnyUser, authorization: Authorization) -> ConnectedLo
 
 
 @router.post("/arta/disconnect", status_code=204)
-async def disconnect_arta(_: AnyUser, authorization: Authorization) -> None:
-    """The ARTA account doesn't open this one anymore."""
-    await arta_login.disconnect(authorization)
+async def disconnect_arta(
+    _: AnyUser, authorization: Authorization, given: ProviderIn | None = None
+) -> None:
+    """That account doesn't open this one anymore. Without saying which, it is ARTA."""
+    await arta_login.disconnect((given or ProviderIn()).provider, authorization)
