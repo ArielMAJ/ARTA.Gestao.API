@@ -1,0 +1,131 @@
+import httpx
+import pytest
+
+LOGIN = {"access_token": "token-new", "expires_at": "2026-12-25T10:00:00Z"}
+GIVEN = {"code": "c" * 43, "verifier": "v" * 43}
+TICKET = "t" * 43
+OPEN, CREATE, CONNECT = (
+    f"/auth/external/{what}" for what in ("open", "create", "connect")
+)
+
+
+def ok(**json) -> httpx.Response:
+    return httpx.Response(200, json=json)
+
+
+def refused(status: int, type: str = "x") -> httpx.Response:
+    return httpx.Response(status, json={"detail": [{"type": type, "msg": "x"}]})
+
+
+async def test_the_types_of_login(client_of, world):
+    nobody = client_of(None)
+    arta = {"authorize_url": "https://sso.test/oauth/authorize", "client_id": "gestao"}
+    world.sso["/auth/methods"] = ok(methods=["password", "arta"], arta=arta)
+    found = (await nobody.get("/auth/methods")).json()
+    assert found == {"password": True, "arta": arta}
+    # Everyone who opens the page asks for it, and ARTA.SSO only hears it once
+    await nobody.get("/auth/methods")
+    assert len(world.sent_to_sso) == 1
+
+
+@pytest.mark.parametrize("answer", [httpx.Response(500), refused(404), ok()])
+async def test_the_page_of_the_login_opens_without_arta(client_of, world, answer):
+    world.sso["/auth/methods"] = answer
+    found = await client_of(None).get("/auth/methods")
+    assert found.json() == {"password": True, "arta": None}
+
+
+async def test_logs_in_with_what_is_connected(client_of, world):
+    world.sso[OPEN] = ok(**LOGIN, missing=None, ticket=None, email=None)
+    answer = await client_of(None).post("/auth/arta", json=GIVEN)
+    assert answer.json()["access_token"] == "token-new"
+    [(_, sent, token)] = world.sent_to_sso
+    # The address is always the one of the app, whatever the browser sends
+    assert sent == {
+        "code": GIVEN["code"],
+        "code_verifier": GIVEN["verifier"],
+        "redirect_uri": "http://localhost:5173/login/arta",
+    }
+    assert token == ""
+
+
+async def test_the_first_time_creates_the_account(client_of, world):
+    world.sso[OPEN] = ok(missing="account", ticket=TICKET, email="ana@example.com")
+    world.sso[CREATE] = ok(**LOGIN)
+    answer = (await client_of(None).post("/auth/arta", json=GIVEN)).json()
+    assert (answer["access_token"], answer["ticket"]) == ("token-new", None)
+    assert world.sent_to_sso[1][:2] == (CREATE, {"ticket": TICKET})
+
+
+async def test_an_account_that_exists_asks_for_its_password(client_of, world):
+    nobody = client_of(None)
+    world.sso[OPEN] = ok(missing="password", ticket=TICKET, email="ana@example.com")
+    answer = (await nobody.post("/auth/arta", json=GIVEN)).json()
+    assert answer["access_token"] is None
+    assert (answer["ticket"], answer["email"]) == (TICKET, "ana@example.com")
+    given = {"ticket": TICKET, "password": "wrong"}
+    world.sso[CONNECT] = refused(401)
+    wrong = await nobody.post("/auth/arta/connect", json=given)
+    assert (wrong.status_code, wrong.json()["error"]["code"]) == (401, "WRONG_PASSWORD")
+    world.sso[CONNECT] = ok(**LOGIN)
+    right = await nobody.post("/auth/arta/connect", json=given)
+    assert right.json()["access_token"] == "token-new"
+
+
+async def test_connects_only_the_account_that_is_logged_in(client_of, world):
+    person = world.add()
+    world.sso[OPEN] = ok(**LOGIN)
+    assert (await client_of(person).post("/auth/arta", json=GIVEN)).status_code == 200
+    assert world.sent_to_sso[0][2] == f"token-{person['id']}"
+    stranger = await client_of(None).post(
+        "/auth/arta", json=GIVEN, headers={"Authorization": "Bearer invented"}
+    )
+    assert stranger.status_code == 401
+    assert len(world.sent_to_sso) == 1
+
+
+async def test_what_is_connected(client_of, world):
+    nobody, client = client_of(None), client_of(world.add())
+    world.sso["/auth/external"] = ok(providers=["arta"], has_password=False)
+    assert (await nobody.get("/auth/arta")).status_code == 401
+    found = (await client.get("/auth/arta")).json()
+    assert found == {"arta": True, "has_password": False}
+    path = "/auth/external/disconnect"
+    world.sso[path] = refused(409, "only_login")
+    kept = await client.post("/auth/arta/disconnect")
+    assert (kept.status_code, kept.json()["error"]["code"]) == (409, "ONLY_LOGIN")
+    world.sso[path] = httpx.Response(204)
+    assert (await client.post("/auth/arta/disconnect")).status_code == 204
+    assert (await nobody.post("/auth/arta/disconnect")).status_code == 401
+
+
+@pytest.mark.parametrize(
+    ("answer", "status", "code"),
+    [
+        (refused(400), 400, "ARTA_EXPIRED"),
+        (refused(422), 400, "ARTA_EXPIRED"),
+        (refused(403, "method"), 403, "ARTA_OFF"),
+        (refused(409, "connected"), 409, "ARTA_CONNECTED"),
+        (refused(409), 400, "EMAIL_IN_USE"),
+        (httpx.Response(500), 503, "SSO_UNAVAILABLE"),
+        (httpx.Response(429), 429, "TOO_MANY_REQUESTS"),
+    ],
+)
+async def test_what_can_go_wrong(client_of, world, answer, status, code):
+    world.sso[OPEN] = answer
+    found = await client_of(None).post("/auth/arta", json=GIVEN)
+    assert (found.status_code, found.json()["error"]["code"]) == (status, code)
+
+
+@pytest.mark.parametrize(
+    "given",
+    [
+        {**GIVEN, "verifier": "short"},
+        {**GIVEN, "code": "c" * 5000},
+        {**GIVEN, "redirect_uri": "https://evil.example"},
+        {"code": GIVEN["code"]},
+    ],
+)
+async def test_what_is_refused_before_asking(client_of, world, given):
+    assert (await client_of(None).post("/auth/arta", json=given)).status_code == 422
+    assert not world.sent_to_sso

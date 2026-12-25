@@ -26,6 +26,40 @@ flowchart TD
     ai -->|"pays before, and asks it back when it fails"| credits["ARTA.Credits"]
 ```
 
+### Logging in with the ARTA account
+
+The account of here stays the same: its companies, roles and credits don't change. ARTA.SSO says which one it is.
+
+```mermaid
+sequenceDiagram
+    actor P as Person
+    participant W as App
+    participant A as API
+    participant S as ARTA.SSO
+    W->>A: GET /auth/methods
+    A-->>W: password, and arta when it is on in the panel
+    W-->>P: goes to ARTA, with state and PKCE kept in the tab
+    P->>S: logs in, and agrees once
+    S-->>W: /login/arta, with a code
+    W->>A: POST /auth/arta: code and verifier
+    A->>S: the same, with the key of the app
+    alt Connected
+        S-->>A: login
+    else First time
+        S-->>A: a ticket
+        A->>S: creates the account
+    else There is an account with this email
+        S-->>A: a ticket
+        A-->>W: asks for its password
+        W->>A: POST /auth/arta/connect
+        A->>S: connects both
+    end
+    A-->>W: login, as the one of a password
+```
+
+An email alone never opens an account that already exists. The address of the return is always `/login/arta` of `APP_URL`,
+whatever the browser sends, and it has to be in the panel of ARTA.SSO.
+
 ## 2. A wall between companies
 
 Every company is in the same tables, and the database keeps them apart, not only the code:
