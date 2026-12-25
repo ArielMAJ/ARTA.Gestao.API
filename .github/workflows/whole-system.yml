@@ -1,0 +1,47 @@
+name: Whole system
+
+# Starts every service with Docker, and uses the app in a browser
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  whole-system:
+    name: Whole system
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      # Not with actions/checkout, which can't read the format of these repositories
+      - name: Get the whole system
+        run: git clone --quiet --branch dev https://github.com/ArielMAJ/ARTA.Gestao.Sys.git .
+      - name: Use this change in it
+        run: |
+          git clone --quiet "https://github.com/$GITHUB_REPOSITORY.git" api
+          git -C api fetch --quiet origin "$GITHUB_REF"
+          git -C api rev-parse FETCH_HEAD > api.version
+      - name: Start everything
+        run: make up-e2e
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: e2e/package-lock.json
+      - name: Use the app in a browser
+        run: make e2e
+      - name: Keep the logs of the services
+        if: failure()
+        run: mkdir -p e2e/test-results && docker compose logs --no-color > e2e/test-results/services.log
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        if: failure()
+        with:
+          name: what-happened
+          path: |
+            e2e/playwright-report
+            e2e/test-results
+          retention-days: 7

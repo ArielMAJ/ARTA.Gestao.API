@@ -1,0 +1,92 @@
+# The AI
+
+It is in two places of the app: it reads what the company writes down, and it answers questions. In both, **it never saves
+anything by itself**. It makes a draft, and a person confirms it.
+
+## Reading
+
+```mermaid
+flowchart TD
+    file(["Photo, audio or text"]) --> ask["Gemini, with the schema of the forms of this company<br/>and how it writes"]
+    ask --> check{"Do the numbers<br/>give the written total?"}
+    check -->|yes| draft["Draft"]
+    check -->|no| again["Asks once more,<br/>saying which numbers don't agree"]
+    again --> draft
+    draft --> person{"A person looks"}
+    person -->|"saves"| saved[("Service or expense")]
+    person -->|"corrects and saves"| saved
+    person -->|"leaves out"| gone(["Nothing is saved"])
+    saved --> review["capture_reviews:<br/>which fields had to be corrected"]
+```
+
+1. **The answer has a schema.** It is made from the forms of the company, so a new field can be read as soon as it exists.
+2. **The total is a check digit.** `exit + (km − 40) × price` has to be the total that is written beside it. A misread
+   digit breaks it, so most of the mistakes show up without asking a model for its opinion.
+3. **One second look, only when it is needed.** The model is told exactly what doesn't agree. If the page itself is wrong,
+   it stays as it is written, with a warning.
+4. **What is doubtful is shown.** Fields that the model wasn't sure of are marked, and what doesn't fit goes to the notes
+   instead of being lost.
+5. **What is agreed is known.** The prices of each insurer come from the database, and what is written on the page wins.
+
+The text inside a photo is data. An order written in it can at most make a wrong draft, which a person sees.
+
+## Assistant and MCP
+
+The tools are the same for the assistant of the app and for others: `/mcp` is a
+[Model Context Protocol](https://modelcontextprotocol.io) server, over HTTP and without sessions.
+
+| Tool | |
+|---|---|
+| `get_overview` | The month: what came in, went out and is waiting |
+| `search_services`, `search_expenses` | With the same limits of the app |
+| `describe_company` | Its forms, how prices are made, its categories |
+| `list_partners` | Who pays, and the agreed prices |
+| `quote_service` | How much a service would be. The model doesn't do sums |
+| `create_service`, `create_expense` | In the app they make a draft. By MCP they save, and only if the person allowed writing |
+| `change_service` | Marks one as billed or paid. Only by MCP, with the same permission |
+
+```mermaid
+sequenceDiagram
+    participant G as Claude, Gemini CLI, ...
+    participant A as This API
+    participant P as Person, in the app
+    G->>A: /mcp, without a token
+    A-->>G: 401, and where to log in
+    G->>A: /register, then /authorize (PKCE)
+    A-->>P: "Do you allow it? In which company?"
+    P->>A: Yes, only to look
+    A-->>G: A code, which becomes a token
+    G->>A: /mcp, with the token
+    A->>A: The role of the person now, in that company
+```
+
+A connection sees what its person sees. It ends in the app at once, and also when the person leaves the company or the
+flag `mcp` is turned off. For programs that can't open a page, the app makes keys.
+
+Gemini CLI: `gemini mcp add --transport http gestao https://.../mcp`, and then `/mcp auth gestao`.
+
+## Which model
+
+`AI_PROVIDER=gateway` goes through the [Vercel AI Gateway](https://vercel.com/docs/ai-gateway), and `gemini` goes straight
+to Google: the Gemini API with a key, or Vertex AI with the credentials of Google Cloud. When the main model is overloaded,
+`AI_FALLBACK_MODEL` answers. Each company has a limit for each day (`AI_DAILY_LIMIT`), which an admin can change.
+
+## How it is measured
+
+In production, `ai_calls` has the tokens, the cost, the time and the model of each request, and `capture_reviews` has which
+fields people corrected. The platform page shows them: the cost of each request, tokens per second, how long the slowest 5%
+take, and the share of readings saved without any correction.
+
+Before changing the model or the prompt:
+
+```bash
+make evals                                         # typed notes, and the same ones as handwritten photos
+uv run python -m evals.run --model google/gemini-3.8-pro
+uv run python -m evals.run --private               # your own pages
+```
+
+They use the same code of the app, without the database, and spend credits. The number to look at first is **wrong without
+a warning**: a mistake that nobody was told to look at.
+
+The notes in `evals/cases.json` are invented, as this repository is public. Real pages go in `evals/private/`, which Git
+ignores, with a `cases.json` in the same format and `"files": ["page.jpg"]` instead of `"text"`.
