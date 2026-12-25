@@ -27,7 +27,8 @@ _VEHICLE = [
 _TRIP = [
     _field("origin", "Origem", "place", in_list=True),
     _field("destination", "Destino", "place", in_list=True),
-    _field("km", "Km rodado", "number", unit="km"),
+    _field("km", "Km rodado", "number", unit="km", help="Sem o de terra"),
+    _field("dirt_km", "Km de terra", "number", unit="km", help="Estrada de chão"),
 ]
 _PRICES = [
     _field("exit_fee", "Valor da saída", "money", from_partner=True),
@@ -40,6 +41,7 @@ _PRICES = [
         from_partner=True,
     ),
     _field("km_rate", "Valor do km", "money", from_partner=True),
+    _field("dirt_km_rate", "Valor do km de terra", "money", from_partner=True),
 ]
 _HOURS = [
     _field(
@@ -57,6 +59,12 @@ _EXIT_AND_KM = [
         "quantity": "km",
         "rate": "km_rate",
         "included": "included_km",
+    },
+    {
+        "kind": "per_unit",
+        "label": "Km de terra",
+        "quantity": "dirt_km",
+        "rate": "dirt_km_rate",
     },
 ]
 _HOUR_LINES = [
@@ -84,6 +92,11 @@ mesmo protocolo, veículo e trajeto.
 - HT é hora trabalhada, e HP é hora parada. "1HP" é uma hora parada.
 - Patins, carga e resgate são do tipo Socorro e resgate quando têm um ME só deles. Sem \
 ME próprio, são um adicional do serviço.
+- Km de terra é o rodado em estrada de chão, com outro preço. Fica separado do km rodado.
+- "Desl." é deslocamento. O km rodado é a soma do deslocamento com o da viagem.
+- Algumas seguradoras dão uma senha para cada item, que vem depois de um traço: em \
+"Saída – 55", "Km – 23 – 171km" e "Desl. 195km – 48", as senhas são 55, 23 e 48. Elas \
+não são valores nem km, e vão para as observações, como "Senha da saída: 55".
 - "Base" é o pátio da empresa. SAJ é Santo Antônio de Jesus, SSA é Salvador e FSA é Feira \
 de Santana. "p/" é para, e uma seta também.
 - "Retorno" é quando o caminhão aproveita a volta de outro serviço. "Pacote" é um valor \

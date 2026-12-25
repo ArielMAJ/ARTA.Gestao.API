@@ -50,6 +50,12 @@ HOURS = {
 }
 
 
+def test_kilometres_on_dirt_have_their_own_price():
+    lines = bill(**TRIP, dirt_km=12, dirt_km_rate=5)
+    assert total(lines) == Decimal("470.00")
+    assert [line.label for line in lines] == ["Saída", "Km excedente", "Km de terra"]
+
+
 def test_everything_together():
     lines = bill(**TRIP, **HOURS, extras=[("Patins", Decimal(250))])
     assert total(lines) == Decimal("884.36")
