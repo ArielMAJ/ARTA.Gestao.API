@@ -69,7 +69,7 @@ Gemini CLI: `gemini mcp add --transport http gestao https://.../mcp`, and then `
 
 `AI_PROVIDER=gateway` goes through the [Vercel AI Gateway](https://vercel.com/docs/ai-gateway), and `gemini` goes straight
 to Google: the Gemini API with a key, or Vertex AI with the credentials of Google Cloud. When the main model is overloaded,
-`AI_FALLBACK_MODEL` answers. Each company has a limit for each day (`AI_DAILY_LIMIT`), which an admin can change.
+`AI_FALLBACK_MODEL` answers. Each use costs credits of the company, which [ARTA.Credits](https://github.com/ArielMAJ/ARTA.Credits) keeps: it is paid before asking a model, and given back when it didn't work. In the page of the platform, an admin chooses the first credits, the free ones of each day or month, the limits of the day and the price of each action, and gives more to a company. Without ARTA.Credits there is only a limit for each day (`AI_DAILY_LIMIT`).
 
 ## How it is measured
 

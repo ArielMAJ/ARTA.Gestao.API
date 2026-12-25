@@ -37,7 +37,7 @@ def _database_url() -> URL:
 
 class Config:
     ENVIRONMENT = _text("ENVIRONMENT", "DEV")
-    VERSION = "0.2.1"
+    VERSION = "0.3.0"
 
     HOST = _text("APPLICATION_HOST", "127.0.0.1")
     PORT = int(_text("APPLICATION_PORT", "3000"))
@@ -87,6 +87,16 @@ class Config:
     NOTIFICATIONS_API_KEY = _text("NOTIFICATIONS_API_KEY")
     NOTIFICATIONS_BYPASS_SECRET = _text("NOTIFICATIONS_BYPASS_SECRET")
 
+    # The credits that companies spend with the AI.
+    # Without it there is only AI_DAILY_LIMIT
+    CREDITS_URL = _text("ARTA_CREDITS_URL").rstrip("/")
+    CREDITS_API_KEY = _text("ARTA_CREDITS_API_KEY")
+    CREDITS_BYPASS_SECRET = _text("ARTA_CREDITS_BYPASS_SECRET")
+    # Who people write to for more credits, and where they can support the project
+    OWNER_CONTACT = _text("OWNER_CONTACT")
+    OWNER_EMAIL = _text("OWNER_EMAIL")
+    SUPPORT_URL = _text("SUPPORT_URL")
+
     # Ids of the SSO accounts that take care of the whole platform
     ADMIN_USER_IDS = _list("ADMIN_USER_IDS")
 
@@ -104,5 +114,5 @@ class Config:
     AI_INPUT_PRICE = float(_text("AI_INPUT_PRICE", "0.75"))
     AI_OUTPUT_PRICE = float(_text("AI_OUTPUT_PRICE", "3.75"))
     AI_TIMEOUT_SECONDS = float(_text("AI_TIMEOUT_SECONDS", "90"))
-    # Of each company. An admin can give another one to a company in the app
+    # Of each company, when there is no ARTA.Credits
     AI_DAILY_LIMIT = int(_text("AI_DAILY_LIMIT", "60"))

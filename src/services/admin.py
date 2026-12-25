@@ -18,6 +18,7 @@ from src.database.models import (
 )
 from src.exceptions.errors import NotFound
 from src.schemas.accounts import AdminCompany, AdminCompanyChange
+from src.services import credits
 
 DAYS = 30
 
@@ -42,12 +43,13 @@ async def companies(search: str, offset: int) -> list[AdminCompany]:
             | Company.cnpj.contains(search, autoescape=True)
         )
     async with system() as db:
-        rows = await db.execute(query.limit(50).offset(offset))
-        return [_company(*row) for row in rows]
+        rows = list(await db.execute(query.limit(50).offset(offset)))
+    left = await credits.left_of((row[0].id, row[0].created_by) for row in rows)
+    return [_company(*row, left.get(row[0].id)) for row in rows]
 
 
 def _company(
-    company: Company, people: int, uses: int, cost: Decimal | None
+    company: Company, people: int, uses: int, cost: Decimal | None, left: int | None
 ) -> AdminCompany:
     return AdminCompany(
         id=company.id,
@@ -57,6 +59,7 @@ def _company(
         created_at=company.created_at,
         suspended=company.suspended_at is not None,
         ai_daily_limit=company.ai_daily_limit,
+        credits=left,
         ai_calls=uses,
         ai_cost_usd=float(cost or 0),
     )
