@@ -53,6 +53,8 @@ class Member:
     company_id: UUID
     company_name: str
     role: Role
+    company_creator: int
+    """Who created the company"""
     ai_daily_limit: int | None = None
 
     @property
@@ -149,6 +151,7 @@ async def member_of(
         company_id=company.id,
         company_name=company.name,
         role=Role(membership.role) if membership else Role.PLATFORM,
+        company_creator=company.created_by,
         ai_daily_limit=company.ai_daily_limit,
     )
 

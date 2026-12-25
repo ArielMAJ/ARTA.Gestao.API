@@ -1,5 +1,4 @@
-"""Counts each request to a model against the limit of the company, and writes down what
-it cost, how long it took and how it ended."""
+"""Writes down what each request to a model cost, how long it took and how it ended."""
 
 import time
 from uuid import uuid4
@@ -9,12 +8,8 @@ from src.config.env import Config
 from src.database.engine import tenant
 from src.database.models import AiCall
 from src.exceptions.errors import ApiError
+from src.services import credits
 from src.services.access import Member
-from src.utils.rate_limits import consume
-
-
-async def count_use(member: Member) -> None:
-    await consume("ai", member.company_id, member.ai_daily_limit)
 
 
 async def generate(member: Member, task: str, *args, **options) -> models.Reply:
@@ -36,6 +31,7 @@ async def generate(member: Member, task: str, *args, **options) -> models.Reply:
         cost_usd=reply.cost_usd,
         milliseconds=reply.milliseconds,
     )
+    credits.spend(float(reply.cost_usd))
     return reply
 
 

@@ -23,6 +23,7 @@ flowchart TD
     engine --> database[("PostgreSQL")]
     access --> sso["ARTA.SSO"]
     access --> flags["ARTA.Flags"]
+    ai -->|"pays before, and asks it back when it fails"| credits["ARTA.Credits"]
 ```
 
 ## 2. A wall between companies

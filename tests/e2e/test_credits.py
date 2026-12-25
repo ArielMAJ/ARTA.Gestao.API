@@ -1,0 +1,234 @@
+import json
+
+import httpx
+import pytest
+
+from src.config.env import Config
+from src.services import arta
+from tests.e2e.test_ai import SERVICE, capture
+
+HAS = {
+    "credits": 10,
+    "allowance": 3,
+    "allowance_left": 2,
+    "allowance_period": "day",
+    "allowance_resets_at": "2026-12-26T03:00:00Z",
+    "daily_limit": None,
+    "used_today": 1,
+    "day_resets_at": "2026-12-26T03:00:00Z",
+    "unlimited": False,
+    "prices": {"photo": 2},
+    "own_rules": {"allowance": None, "daily_limit": None, "unlimited": False},
+}
+RULES = {
+    "starting_credits": 30,
+    "allowance": 0,
+    "allowance_period": "day",
+    "owner_daily_limit": None,
+    "project_daily_limit": 200,
+    "prices": {"photo": 2},
+}
+
+
+class FakeCredits:
+    """What ARTA.Credits answers, and what was asked of it."""
+
+    def __init__(self):
+        self.asked: list[tuple[str, str, dict]] = []
+        self.refuse: dict[str, tuple[int, dict] | Exception] = {}
+        """By the end of the address"""
+
+    @property
+    def steps(self):
+        names = {"refund": "refund", "cost": "cost"}
+        return [
+            names.get(path.rsplit("/", 1)[-1], "charge")
+            for _, path, _ in self.asked
+            if path.startswith("/uses/")
+        ]
+
+    def answer(self, request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        body = json.loads(request.content) if request.content else {}
+        self.asked.append((request.method, path, body))
+        for name, problem in self.refuse.items():
+            is_it = path.count("/") == 2 if name == "charge" else path.endswith(name)
+            if is_it and path.startswith(("/uses", "/owners")):
+                if isinstance(problem, Exception):
+                    raise problem
+                return httpx.Response(problem[0], json=problem[1])
+        if path == "/rules":
+            return httpx.Response(200, json={**RULES, **body, "used_today": 7})
+        if path == "/owners/search":
+            found = [{**HAS, "id": one["id"]} for one in body["owners"]]
+            return httpx.Response(200, json=found)
+        if path.endswith("/history"):
+            line = {"action": "photo", "created_at": "2026-12-25T12:00:00"}
+            used = {"id": 2, "amount": -1, "allowance": 1, "reason": "use"}
+            return httpx.Response(200, json=[{**line, **used}])
+        if path.endswith(("/refund", "/cost", "/gifts")) or (
+            path.endswith("/rules") and request.method == "PUT"
+        ):
+            return httpx.Response(204)
+        return httpx.Response(200, json={**HAS, "id": "x"})
+
+
+@pytest.fixture
+def credits(world, monkeypatch):
+    fake = FakeCredits()
+    others = world.answer
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        return (fake.answer if request.url.host == "credits" else others)(request)
+
+    client = httpx.AsyncClient(transport=httpx.MockTransport(answer))
+    monkeypatch.setattr(arta, "_client", client)
+    monkeypatch.setattr(Config, "CREDITS_URL", "http://credits")
+    monkeypatch.setattr(Config, "OWNER_EMAIL", "help@example.com")
+    world.turn_on("ai-capture")
+    world.turn_on("ai-assistant")
+    return fake
+
+
+async def test_a_photo_is_paid_before_and_its_cost_is_written(world, office, credits):
+    world.will_say({"records": [SERVICE]})
+    assert (await capture(office.staff, office)).status_code == 200
+    assert credits.steps == ["charge", "cost"]
+    _, _, charge = credits.asked[0]
+    owner = {"id": office.id, "person": str(office.people["admin"]["id"])}
+    assert charge == {"owner": owner, "action": "photo"}
+    assert credits.asked[1][2]["cost_usd"] > 0
+
+
+async def test_each_kind_of_use(world, office, credits):
+    world.will_say({"records": [SERVICE]})
+    await capture(office.staff, office, files=(), note="guincho 340 km")
+    audio = ("a.ogg", b"OggS" + b"0" * 60, "audio/ogg")
+    world.will_say({"records": [SERVICE]})
+    await capture(office.staff, office, files=(audio,))
+    world.will_say("Foram dois.")
+    turns = json.dumps([{"role": "user", "text": "quantos?"}])
+    await office.staff.post(f"{office.url}/assistant", data={"turns": turns})
+    actions = [body["action"] for _, _, body in credits.asked if "action" in body]
+    assert actions == ["text", "audio", "question"]
+
+
+async def test_what_did_not_work_costs_nothing(world, office, credits):
+    world.answers += [503, 503]
+    assert (await capture(office.admin, office)).status_code == 503
+    assert credits.steps == ["charge", "refund"]
+    credits.asked.clear()
+    world.will_say({"records": []})
+    assert (await capture(office.admin, office, note="oi")).status_code == 422
+    assert credits.steps == ["charge", "refund"]
+
+
+@pytest.mark.parametrize(
+    "status, theirs, ours",
+    [
+        (402, "NO_CREDITS", "NO_CREDITS"),
+        (429, "OWNER_DAILY_LIMIT", "AI_LIMIT"),
+        (429, "PROJECT_DAILY_LIMIT", "AI_BUSY"),
+    ],
+)
+async def test_no_model_is_asked_without_credits(
+    world, office, credits, status, theirs, ours
+):
+    detail = {"code": theirs, "resets_at": "2026-12-26T03:00:00+00:00"}
+    credits.refuse["charge"] = (status, {"detail": detail})
+    refused = await capture(office.admin, office)
+    assert refused.status_code == status
+    error = refused.json()["error"]
+    assert (error["code"], error["resets_at"]) == (ours, detail["resets_at"])
+    assert credits.steps == ["charge"] and not world.asked
+
+
+@pytest.mark.parametrize(
+    "problem", [httpx.ReadTimeout("slow"), (500, {}), (401, {"detail": "no"})]
+)
+async def test_without_an_answer_no_model_is_asked(world, office, credits, problem):
+    credits.refuse["charge"] = problem
+    refused = await capture(office.admin, office)
+    assert refused.json()["error"]["code"] == "AI_UNAVAILABLE"
+    assert not world.asked
+    # It may have been charged, unless it was refused
+    was_refused = problem == (401, {"detail": "no"})
+    assert credits.steps == (["charge"] if was_refused else ["charge", "refund"])
+
+
+async def test_what_is_ready_is_not_lost_with_its_cost(world, office, credits):
+    credits.refuse["cost"] = httpx.ReadTimeout("slow")
+    world.will_say({"records": [SERVICE]})
+    assert (await capture(office.admin, office)).status_code == 200
+
+
+async def test_what_the_company_sees(office, credits, make_office):
+    seen = (await office.staff.get(f"{office.url}/credits")).json()
+    assert (seen["credits"], seen["allowance_left"]) == (10, 2)
+    assert seen["prices"] == {"photo": 2, "audio": 1, "text": 1, "question": 1}
+    assert seen["support"]["email"] == "help@example.com"
+    assert "own_rules" not in seen
+    history = f"{office.url}/credits/history"
+    assert (await office.staff.get(history)).status_code == 403
+    [line] = (await office.admin.get(history)).json()
+    assert (line["amount"], line["reason"]) == (-2, "use")
+    assert line["created_at"] == "2026-12-25T12:00:00Z"
+    other = await make_office()
+    assert (await other.admin.get(f"{office.url}/credits")).status_code == 404
+
+
+async def test_only_who_takes_care_of_the_platform_changes_them(
+    world, office, credits, client_of
+):
+    company = f"/admin/companies/{office.id}/credits"
+    for method, path, body in (
+        ("GET", "/admin/credits", None),
+        ("PUT", "/admin/credits", RULES),
+        ("GET", company, None),
+        ("POST", company, {"amount": 1000}),
+        ("PUT", company, {"unlimited": True}),
+    ):
+        answer = await office.admin.request(method, path, json=body)
+        assert answer.status_code == 404
+    assert not credits.asked
+
+    root = client_of(world.add(id=1))
+    rules = (await root.get("/admin/credits")).json()
+    assert rules["used_today"] == 7
+    assert rules["rules"]["prices"]["audio"] == 1
+    new = {**RULES, "allowance": 5}
+    changed = (await root.put("/admin/credits", json=new)).json()
+    assert changed["rules"]["allowance"] == 5
+    assert credits.asked[-1][2]["changed_by"] == "1"
+
+    given = (await root.post(company, json={"amount": 50})).json()
+    assert given["history"][0]["action"] == "photo"
+    gift = {"amount": 50, "given_by": "1"}
+    assert ("POST", f"/owners/{office.id}/gifts", gift) in credits.asked
+    await root.put(company, json={"allowance": 20, "daily_limit": 40})
+    own = {"allowance": 20, "daily_limit": 40, "unlimited": False, "changed_by": "1"}
+    assert ("PUT", f"/owners/{office.id}/rules", own) in credits.asked
+    [listed] = (await root.get("/admin/companies?search=Guincho%20Teste")).json()[:1]
+    assert listed["credits"] == 12
+    credits.refuse["search"] = (500, {})
+    [listed] = (await root.get("/admin/companies")).json()[:1]
+    assert listed["credits"] is None
+
+
+async def test_taking_more_than_there_is(world, office, credits, client_of):
+    credits.refuse["gifts"] = (409, {"detail": "no"})
+    root = client_of(world.add(id=1))
+    answer = await root.post(
+        f"/admin/companies/{office.id}/credits", json={"amount": -99}
+    )
+    assert answer.json()["error"]["code"] == "CREDITS_BELOW_ZERO"
+
+
+async def test_giving_back_does_not_let_anyone_try_for_ever(
+    world, office, credits, monkeypatch
+):
+    monkeypatch.setattr("src.services.credits.MAX_TRIES", 1)
+    world.will_say({"records": []})
+    await capture(office.admin, office, note="oi")
+    again = await capture(office.admin, office, note="oi")
+    assert again.json()["error"]["code"] == "AI_LIMIT"

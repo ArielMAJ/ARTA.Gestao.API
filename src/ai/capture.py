@@ -28,7 +28,7 @@ from src.exceptions.errors import ApiError
 from src.schemas.business import PartnerOut
 from src.schemas.fields import reasonable_date
 from src.schemas.forms import Category, FieldType, FormOut, LineKind, read_value
-from src.services import business, forms, pricing
+from src.services import business, credits, forms, pricing
 from src.services.access import Member
 from src.utils.enums import ServiceStatus
 
@@ -381,18 +381,17 @@ def _count(drafts: list[Draft]) -> int:
 async def capture(
     member: Member, text: str, files: list[File], today: date
 ) -> tuple[UUID, list[dict[str, Any]]]:
-    await calls.count_use(member)
-
     async def ask(*args, **options) -> Reply:
         return await calls.generate(member, "capture", *args, **options)
 
-    drafts, _ = await read(ask, text, files, await office_of(member), today)
-    if not drafts:
-        raise ApiError(
-            "There is no service or expense here.", code="NOTHING_FOUND", status=422
-        )
-    kind = files[0].mime.split("/")[0] if files else "text"
-    return await keep(member, kind, drafts)
+    async with credits.paid(member, credits.action_of(files, alone="text")):
+        drafts, _ = await read(ask, text, files, await office_of(member), today)
+        if not drafts:
+            raise ApiError(
+                "There is no service or expense here.", code="NOTHING_FOUND", status=422
+            )
+        kind = files[0].mime.split("/")[0] if files else "text"
+        return await keep(member, kind, drafts)
 
 
 async def keep(
