@@ -11,7 +11,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from uuid import UUID
 
-from sqlalchemy import text
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from src.config.env import Config
@@ -32,9 +32,10 @@ async def system() -> AsyncIterator[AsyncSession]:
 async def tenant(company_id: UUID) -> AsyncIterator[AsyncSession]:
     async with _sessions() as session, session.begin():
         # Both end with the transaction, so they never reach whoever comes next
-        await session.execute(text(f"SET LOCAL ROLE {TENANT_ROLE}"))
         await session.execute(
-            text("SELECT set_config('app.company_id', :company, true)"),
-            {"company": str(company_id)},
+            select(
+                func.set_config("role", TENANT_ROLE, True),
+                func.set_config("app.company_id", str(company_id), True),
+            )
         )
         yield session

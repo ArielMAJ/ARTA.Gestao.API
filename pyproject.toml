@@ -15,8 +15,8 @@ dependencies = [
   "httpx>=0.28",
   "redis>=7",
   "loguru>=0.7",
-  "mcp>=2.4,<3",
-  "google-genai>=3.12,<4",
+  "mcp>=2.3,<3",
+  "google-genai>=3.11,<4",
 ]
 
 [dependency-groups]
@@ -31,6 +31,8 @@ dev = [
 
 [tool.uv]
 package = false
+# Time for others to find out that a new version is malicious
+exclude-newer = "7 days"
 
 [tool.ruff]
 line-length = 88

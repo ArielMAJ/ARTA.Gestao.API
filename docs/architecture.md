@@ -38,7 +38,7 @@ sequenceDiagram
     S-->>A: The person
     A->>D: The role of this person in this company
     Note over A: No role: "not found"
-    A->>D: BEGIN, SET LOCAL ROLE gestao_tenant,<br/>app.company_id = this one
+    A->>D: BEGIN, with the role gestao_tenant and<br/>app.company_id = this one
     A->>D: SELECT * FROM services
     Note over D: Row level security adds<br/>company_id = app.company_id
     D-->>A: Only the ones of this company
