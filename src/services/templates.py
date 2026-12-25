@@ -92,11 +92,14 @@ mesmo protocolo, veículo e trajeto.
 - HT é hora trabalhada, e HP é hora parada. "1HP" é uma hora parada.
 - Patins, carga e resgate são do tipo Socorro e resgate quando têm um ME só deles. Sem \
 ME próprio, são um adicional do serviço.
-- Km de terra é o rodado em estrada de chão, com outro preço. Fica separado do km rodado.
-- "Desl." é deslocamento. O km rodado é a soma do deslocamento com o da viagem.
+- Km de terra é o rodado em estrada de chão, com outro preço. Fica separado do km rodado, \
+e não entra nos km incluídos na saída.
+- "Desl." é deslocamento, com o mesmo preço do km da viagem. O km rodado é a soma dos dois.
 - Algumas seguradoras dão uma senha para cada item, que vem depois de um traço: em \
 "Saída – 55", "Km – 23 – 171km" e "Desl. 195km – 48", as senhas são 55, 23 e 48. Elas \
 não são valores nem km, e vão para as observações, como "Senha da saída: 55".
+- "File" com um número é só a referência de um comentário no sistema da assistência. Não \
+é valor, km nem protocolo, e não precisa ir para lugar nenhum, nem para as observações.
 - "Base" é o pátio da empresa. SAJ é Santo Antônio de Jesus, SSA é Salvador e FSA é Feira \
 de Santana. "p/" é para, e uma seta também.
 - "Retorno" é quando o caminhão aproveita a volta de outro serviço. "Pacote" é um valor \
