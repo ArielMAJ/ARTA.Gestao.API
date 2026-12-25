@@ -21,6 +21,25 @@ async def test_company_from_the_cnpj(world, client_of):
     assert [company["cnpj"] for company in me["companies"]] == [cnpj]
 
 
+async def test_same_cnpj_written_in_another_way(world, client_of):
+    n = new_cnpj()
+    marked = f" {n[:2]}.{n[2:5]}.{n[5:8]}/{n[8:12]}-{n[12:]} "
+    first, second = client_of(world.add()), client_of(world.add())
+    made = await first.post("/companies", json={"cnpj": n, "name": "Guincho"})
+    assert made.status_code == 201
+    for client in (first, second):
+        body = {"cnpj": marked, "name": "Outro"}
+        again = await client.post("/companies", json=body)
+        assert again.json()["error"]["code"] == "CNPJ_IN_USE"
+
+
+async def test_colors(office):
+    for color, status in (("sky", 200), ("stone", 200), ("#ff0000", 422)):
+        body = {"name": "Guincho Teste", "color": color}
+        changed = await office.admin.put(office.url, json=body)
+        assert changed.status_code == status, color
+
+
 async def test_same_cnpj_at_the_same_time(world, client_of):
     cnpj = new_cnpj()
     people = [client_of(world.add()) for _ in range(5)]

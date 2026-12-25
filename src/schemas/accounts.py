@@ -106,7 +106,13 @@ class ProviderIn(Input):
     provider: Provider = "arta"
 
 
-Color = Literal["blue", "teal", "green", "amber", "orange", "red", "purple", "graphite"]
+Color = Literal[
+    *("blue", "sky", "teal", "green"),
+    *("lime", "yellow", "amber", "orange"),
+    *("brown", "red", "pink", "magenta"),
+    *("purple", "indigo", "stone", "graphite"),
+]
+"""The app has the same ones, with what each one looks like"""
 
 
 class CompanyIn(Input):
