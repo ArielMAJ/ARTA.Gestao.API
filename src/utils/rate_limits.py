@@ -5,6 +5,7 @@ instance counts on its own, which is still better than nothing.
 """
 
 import time
+from hashlib import sha256
 from ipaddress import ip_address, ip_network
 
 from fastapi import Request
@@ -54,7 +55,9 @@ async def consume(limit: str, key: object, times: int | None = None) -> None:
     """Counts one use, and refuses it when there were too many."""
     usual, seconds = LIMITS[limit]
     allowed = usual * Config.LIMITS_MULTIPLIER if times is None else times
-    used, wait = await _count(f"gestao:{limit}:{key}", seconds)
+    # Other services share this Redis, and nobody has to read emails or addresses in it
+    who = sha256(str(key).encode()).hexdigest()[:32]
+    used, wait = await _count(f"gestao:{limit}:{who}", seconds)
     if used > allowed:
         raise TooMany(max(wait, 1), "AI_LIMIT" if limit == "ai" else None)
 
