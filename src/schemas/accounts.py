@@ -1,0 +1,182 @@
+from datetime import date, datetime
+from typing import Annotated, Literal
+from uuid import UUID
+
+from pydantic import AfterValidator, BeforeValidator, EmailStr, Field
+
+from src.schemas.fields import Input, Output, text
+from src.utils import cnpj
+from src.utils.enums import Role
+
+
+def _valid_cnpj(value: str) -> str:
+    cleaned = cnpj.clean(value)
+    if not cnpj.is_valid(cleaned):
+        raise ValueError("BAD_CNPJ")
+    return cleaned
+
+
+Cnpj = Annotated[str, Field(max_length=30), AfterValidator(_valid_cnpj)]
+Email = Annotated[
+    EmailStr,
+    BeforeValidator(lambda v: v.strip().lower() if isinstance(v, str) else v),
+    Field(max_length=255),
+]
+LinkToken = Annotated[str, Field(min_length=20, max_length=100)]
+
+
+class LoginIn(Input):
+    email: text(255, 1)
+    password: Annotated[str, Field(min_length=1, max_length=128)]
+
+
+class RegisterIn(Input):
+    name: text(255, 3)
+    email: Email
+    password: Annotated[str, Field(min_length=8, max_length=128)]
+
+
+class EmailIn(Input):
+    email: Email
+
+
+class TokenIn(Input):
+    token: LinkToken
+
+
+class NewPasswordIn(TokenIn):
+    password: Annotated[str, Field(min_length=8, max_length=128)]
+
+
+class TokenOut(Output):
+    access_token: str
+    expires_at: datetime
+
+
+Color = Literal["blue", "teal", "green", "amber", "orange", "red", "purple", "graphite"]
+
+
+class CompanyIn(Input):
+    cnpj: Cnpj
+    name: text(120, 2)
+    phone: text(30) = ""
+    city: text(80) = ""
+    color: Color = "blue"
+    template: Literal["towing", "general"] = "towing"
+    """What it begins with. Everything can be changed afterwards"""
+
+
+class CompanyChange(Input):
+    name: text(120, 2)
+    phone: text(30) = ""
+    city: text(80) = ""
+    color: Color = "blue"
+
+
+class CompanyDeletion(Input):
+    """Written again, so that nobody deletes it by accident."""
+
+    cnpj: Cnpj
+
+
+class MyCompany(Output):
+    id: UUID
+    cnpj: str
+    name: str
+    phone: str
+    city: str
+    color: str
+    role: Role
+    suspended: bool
+
+
+class MyInvitation(Output):
+    id: UUID
+    company_name: str
+    role: Role
+    invited_by: str
+
+
+class Me(Output):
+    id: int
+    name: str
+    email: str
+    is_admin: bool
+    must_confirm_email: bool
+    features: list[str]
+    companies: list[MyCompany]
+    invitations: list[MyInvitation]
+
+
+class PersonOut(Output):
+    id: int
+    name: str
+    email: str
+    role: Role
+
+
+class InvitationIn(Input):
+    email: Email
+    role: Literal[Role.ADMIN, Role.MANAGER, Role.STAFF]
+
+
+class InvitationOut(Output):
+    id: UUID
+    email: str
+    role: Role
+    expires_at: datetime
+
+
+class NewInvitation(InvitationOut):
+    link: str
+    """Only shown once. It works without emails, sent by WhatsApp for example"""
+    emailed: bool
+
+
+class TeamOut(Output):
+    people: list[PersonOut]
+    invitations: list[InvitationOut]
+
+
+class RoleIn(Input):
+    role: Literal[Role.ADMIN, Role.MANAGER, Role.STAFF]
+
+
+class RulesIn(Input):
+    """Who has a feature. The same words of ARTA.Flags."""
+
+    enabled: bool
+    rollout: Literal["everyone", "percentage", "users"] = "everyone"
+    percentage: Annotated[int, Field(ge=0, le=100)] = 0
+    users: Annotated[list[Email], Field(max_length=500)] = []
+    excluded_users: Annotated[list[Email], Field(max_length=500)] = []
+
+
+class FeatureOut(RulesIn):
+    key: str
+    needs: str | None
+    """Another feature that this one can't work without"""
+    changed_by: str | None
+    changed_at: datetime | None
+
+
+class AdminCompany(Output):
+    id: UUID
+    cnpj: str
+    name: str
+    people: int
+    created_at: datetime
+    suspended: bool
+    ai_daily_limit: int | None
+    ai_calls: int
+    ai_cost_usd: float
+
+
+class AdminCompanyChange(Input):
+    suspended: bool
+    ai_daily_limit: Annotated[int, Field(ge=0, le=10_000)] | None = None
+
+
+class Visit(Output):
+    name: str
+    day: date

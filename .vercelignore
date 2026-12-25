@@ -1,0 +1,6 @@
+# requirements.txt has the exact versions, which `make requirements` takes from uv.lock
+pyproject.toml
+uv.lock
+tests
+evals
+docs

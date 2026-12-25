@@ -1,0 +1,162 @@
+"""The forms and settings of each company. Everyone inside reads them, to fill them in.
+Only its admins change them."""
+
+from uuid import UUID, uuid4
+
+from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from src.database.engine import tenant
+from src.database.models import Form, Settings
+from src.exceptions.errors import ApiError, Conflict, NotFound
+from src.schemas.forms import (
+    Category,
+    FormField,
+    FormFields,
+    FormIn,
+    FormOut,
+    SettingsIn,
+    SettingsOut,
+)
+from src.services.access import Member
+from src.services.templates import TEMPLATES
+
+MAX_FORMS = 30
+
+
+def fields_of(form: Form) -> FormFields:
+    return FormFields(fields=form.fields, lines=form.lines)
+
+
+def add_template(db: AsyncSession, company_id: UUID, name: str) -> None:
+    template = TEMPLATES[name]
+    for position, form in enumerate(template.forms):
+        db.add(
+            Form(
+                id=uuid4(),
+                company_id=company_id,
+                position=position,
+                **form.model_dump(mode="json"),
+            )
+        )
+    db.add(
+        Settings(
+            company_id=company_id,
+            vocabulary=template.vocabulary,
+            categories=[one.model_dump() for one in template.categories],
+        )
+    )
+
+
+async def forms(member: Member) -> list[FormOut]:
+    async with tenant(member.company_id) as db:
+        found = await db.scalars(select(Form).order_by(Form.position, Form.created_at))
+        return [FormOut.model_validate(form) for form in found]
+
+
+async def find(db: AsyncSession, form_id: UUID) -> Form:
+    form = await db.scalar(select(Form).where(Form.id == form_id))
+    if not form:
+        raise NotFound()
+    return form
+
+
+async def save(member: Member, new: FormIn, form_id: UUID | None = None) -> FormOut:
+    values = new.model_dump(mode="json")
+    try:
+        async with tenant(member.company_id) as db:
+            if form_id:
+                form = await find(db, form_id)
+                values["fields"] = _keep_what_was_used(form, new)
+                for name, value in values.items():
+                    setattr(form, name, value)
+            else:
+                count = len((await db.scalars(select(Form.id))).all())
+                if count >= MAX_FORMS:
+                    raise ApiError("There are too many forms.", code="TOO_MANY_FORMS")
+                form = Form(
+                    id=uuid4(),
+                    company_id=member.company_id,
+                    position=count,
+                    archived=False,
+                    **values,
+                )
+                db.add(form)
+            await db.flush()
+            return FormOut.model_validate(form)
+    except IntegrityError:
+        raise Conflict("There is one with this name.", code="NAME_IN_USE") from None
+
+
+def _keep_what_was_used(form: Form, new: FormIn) -> list[dict]:
+    """
+    A field that leaves the form is only put away, so that the services that have it
+    still show it with its name. One that stays can't become of another type, as what is
+    written in it could stop making sense.
+    """
+    before = {field["key"]: FormField(**field) for field in form.fields}
+    now = {field.key: field for field in new.fields}
+    for key, field in now.items():
+        if key in before and before[key].type != field.type:
+            raise ApiError(
+                "Make another field to change its type.",
+                code="FIELD_TYPE_CHANGED",
+                fields={key: "FIELD_TYPE_CHANGED"},
+            )
+    gone = [
+        field.model_copy(update={"archived": True, "required": False})
+        for key, field in before.items()
+        if key not in now
+    ]
+    return [field.model_dump(mode="json") for field in [*new.fields, *gone]]
+
+
+async def archive(member: Member, form_id: UUID, archived: bool) -> None:
+    """It can't be used for new services, and the old ones stay as they are."""
+    async with tenant(member.company_id) as db:
+        form = await find(db, form_id)
+        if archived:
+            in_use = await db.scalars(
+                select(Form.id).where(Form.id != form_id, ~Form.archived)
+            )
+            if not in_use.first():
+                raise ApiError("One form has to stay.", code="LAST_FORM")
+        form.archived = archived
+
+
+async def settings(member: Member) -> SettingsOut:
+    async with tenant(member.company_id) as db:
+        return SettingsOut.model_validate(await _settings(db))
+
+
+async def _settings(db: AsyncSession) -> Settings:
+    found = await db.scalar(select(Settings))
+    if not found:
+        raise NotFound()
+    return found
+
+
+async def change_settings(member: Member, new: SettingsIn) -> SettingsOut:
+    async with tenant(member.company_id) as db:
+        found = await _settings(db)
+        keys = {category.key for category in new.categories}
+        gone = [
+            {**category, "archived": True}
+            for category in found.categories
+            if category["key"] not in keys
+        ]
+        found.categories = [one.model_dump() for one in new.categories] + gone
+        found.vocabulary = new.vocabulary
+        return SettingsOut.model_validate(found)
+
+
+async def require_category(db: AsyncSession, key: str) -> None:
+    categories = [Category(**one) for one in (await _settings(db)).categories]
+    if key not in {category.key for category in categories}:
+        raise ApiError(
+            "There is no such category.",
+            code="WRONG_INPUT",
+            status=422,
+            fields={"category": "BAD_CHOICE"},
+        )

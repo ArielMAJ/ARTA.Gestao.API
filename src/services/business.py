@@ -1,0 +1,685 @@
+"""
+Services, expenses and partners. Postgres separates the companies. Here is what each
+person sees inside of one: `visible_services` and `visible_expenses` are the only places
+that say it.
+"""
+
+import csv
+import io
+import re
+from collections.abc import AsyncIterator
+from datetime import date
+from decimal import Decimal
+from uuid import UUID, uuid4
+
+from sqlalchemy import ColumnElement, Select, and_, delete, func, or_, select, update
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from src.database.engine import system, tenant
+from src.database.models import (
+    Capture,
+    CaptureReview,
+    Expense,
+    Form,
+    Membership,
+    Partner,
+    Person,
+    Service,
+    ServiceShare,
+)
+from src.exceptions.errors import ApiError, Conflict, Forbidden, NotFound
+from src.schemas.business import (
+    ExpenseIn,
+    ExpenseOut,
+    ExpensePage,
+    MonthTotal,
+    Overview,
+    PartnerIn,
+    PartnerOut,
+    PriceIn,
+    ServiceDetails,
+    ServiceIn,
+    ServiceOut,
+    ServicePage,
+    Slice,
+)
+from src.schemas.forms import read_values
+from src.services import forms, pricing
+from src.services.access import Member
+from src.utils import plate
+from src.utils.enums import ServiceStatus, Source
+
+PAGE = 50
+HISTORY_MONTHS = 6
+NOTHING = Decimal("0.00")
+MAX_TOTAL = Decimal(100_000_000)
+
+
+def visible_services(member: Member) -> ColumnElement[bool]:
+    if member.role.sees_everything:
+        return Service.company_id == member.company_id
+    shared = select(ServiceShare.service_id).where(
+        ServiceShare.person_id == member.person_id
+    )
+    return and_(
+        Service.company_id == member.company_id,
+        or_(Service.created_by == member.person_id, Service.id.in_(shared)),
+    )
+
+
+def visible_expenses(member: Member) -> ColumnElement[bool]:
+    mine = Expense.company_id == member.company_id
+    if member.role.sees_everything:
+        return mine
+    return and_(mine, Expense.created_by == member.person_id)
+
+
+def _can_edit(member: Member, created_by: int) -> bool:
+    """What was only shared with someone is to look at."""
+    if not member.can_write:
+        return False
+    return member.role.sees_everything or created_by == member.person_id
+
+
+# Partners
+
+
+async def partners(member: Member) -> list[PartnerOut]:
+    async with tenant(member.company_id) as db:
+        found = await db.scalars(select(Partner).order_by(func.lower(Partner.name)))
+        return [PartnerOut.model_validate(partner) for partner in found]
+
+
+async def save_partner(
+    member: Member, new: PartnerIn, partner_id: UUID | None = None
+) -> PartnerOut:
+    values = new.model_dump(mode="json")
+    try:
+        async with tenant(member.company_id) as db:
+            if partner_id:
+                partner = await _find(db, Partner, Partner.id == partner_id)
+                for field, value in values.items():
+                    setattr(partner, field, value)
+            else:
+                partner = Partner(id=uuid4(), company_id=member.company_id, **values)
+                db.add(partner)
+            await db.flush()
+            await db.refresh(partner)
+            return PartnerOut.model_validate(partner)
+    except IntegrityError:
+        raise Conflict("There is one with this name.", code="NAME_IN_USE") from None
+
+
+async def archive_partner(member: Member, partner_id: UUID, archived: bool) -> None:
+    """It leaves the lists, and its services stay as they are."""
+    async with tenant(member.company_id) as db:
+        partner = await _find(db, Partner, Partner.id == partner_id)
+        partner.archived_at = func.now() if archived else None  # type: ignore
+
+
+# Services
+
+
+def _service_rows() -> Select:
+    return (
+        select(Service, Partner.name, Person.name, Form.name)
+        .join(Form, Form.id == Service.form_id)
+        .outerjoin(Partner, Partner.id == Service.partner_id)
+        .join(Person, Person.id == Service.created_by)
+    )
+
+
+def _service_out(member: Member, row, kind: type[ServiceOut] = ServiceOut):
+    service, partner_name, person_name, form_name = row
+    out = kind.model_validate(service)
+    out.partner_name = partner_name or ""
+    out.created_by_name = person_name
+    out.form_name = form_name
+    out.can_edit = _can_edit(member, service.created_by)
+    return out
+
+
+def _between(column, start: date | None, end: date | None) -> list:
+    return [
+        *([column >= start] if start else []),
+        *([column <= end] if end else []),
+    ]
+
+
+def _contains(search: str, *columns) -> ColumnElement[bool]:
+    return or_(*(column.icontains(search, autoescape=True) for column in columns))
+
+
+def _service_filters(
+    member: Member,
+    *,
+    start: date | None = None,
+    end: date | None = None,
+    status: ServiceStatus | None = None,
+    partner_id: UUID | None = None,
+    form_id: UUID | None = None,
+    search: str = "",
+) -> list:
+    filters = [visible_services(member), *_between(Service.date, start, end)]
+    if status:
+        filters.append(Service.status == status)
+    if partner_id:
+        filters.append(Service.partner_id == partner_id)
+    if form_id:
+        filters.append(Service.form_id == form_id)
+    if search:
+        # A plate can be written with or without a hyphen
+        cleaned = plate.clean(search)
+        either = [Service.search.icontains(search, autoescape=True)]
+        if plate.is_valid(cleaned):
+            either.append(Service.search.icontains(cleaned, autoescape=True))
+        filters.append(or_(*either, _contains(search, Partner.name)))
+    return filters
+
+
+async def services(member: Member, offset: int = 0, **filters) -> ServicePage:
+    where = _service_filters(member, **filters)
+    async with tenant(member.company_id) as db:
+        rows = await db.execute(
+            _service_rows()
+            .where(*where)
+            .order_by(Service.date.desc(), Service.created_at.desc(), Service.id)
+            .limit(PAGE)
+            .offset(offset)
+        )
+        count, amount = (
+            await db.execute(
+                select(
+                    func.count(),
+                    func.sum(Service.total).filter(
+                        Service.status != ServiceStatus.CANCELLED
+                    ),
+                )
+                .select_from(Service)
+                .outerjoin(Partner, Partner.id == Service.partner_id)
+                .where(*where)
+            )
+        ).one()
+        return ServicePage(
+            items=[_service_out(member, row) for row in rows],
+            count=count,
+            total=amount or NOTHING,
+        )
+
+
+async def service(member: Member, service_id: UUID) -> ServiceDetails:
+    async with tenant(member.company_id) as db:
+        return await _details(db, member, service_id)
+
+
+async def _details(
+    db: AsyncSession, member: Member, service_id: UUID
+) -> ServiceDetails:
+    row = (
+        await db.execute(
+            _service_rows().where(Service.id == service_id, visible_services(member))
+        )
+    ).one_or_none()
+    if not row:
+        raise NotFound()
+    out = _service_out(member, row, ServiceDetails)
+    if out.can_edit:
+        shares = await db.scalars(
+            select(ServiceShare.person_id).where(ServiceShare.service_id == service_id)
+        )
+        out.shared_with = list(shares)
+    return out
+
+
+async def price(
+    db: AsyncSession, new: PriceIn, before: Service | None = None
+) -> dict[str, object]:
+    """Checks what was written against the form of the company, and makes the bill."""
+    form = await forms.find(db, new.form_id)
+    definition = forms.fields_of(form)
+    is_same = before is not None and before.form_id == form.id
+    if form.archived and not is_same:
+        raise ApiError("This form isn't used anymore.", code="FORM_ARCHIVED")
+    sent = dict(new.values)
+    for field in definition.fields:
+        if field.archived and is_same and field.key not in sent:
+            sent[field.key] = before.values.get(field.key)  # type: ignore[union-attr]
+        elif field.default and not field.archived and before is None:
+            # Empty is a choice. Not saying anything isn't
+            sent.setdefault(field.key, field.default)
+    values, problems = read_values(definition, sent)
+    if problems:
+        raise ApiError(
+            "Check the fields.", code="WRONG_INPUT", status=422, fields=problems
+        )
+    extras = [(extra.name, extra.amount) for extra in new.extras]
+    lines = pricing.price(definition, values, extras, new.agreed_total)
+    total = pricing.total(lines)
+    if not 0 <= total <= MAX_TOTAL:
+        raise ApiError("The total makes no sense.", code="BAD_TOTAL", status=422)
+    return {
+        "form_id": form.id,
+        "values": values,
+        "extras": [extra.model_dump(mode="json") for extra in new.extras],
+        "agreed_total": new.agreed_total,
+        "lines": [
+            {k: None if v is None else str(v) for k, v in line.__dict__.items()}
+            for line in lines
+        ],
+        "total": total,
+    }
+
+
+async def quote(member: Member, new: PriceIn) -> dict[str, object]:
+    async with tenant(member.company_id) as db:
+        return await price(db, new)
+
+
+async def _columns(
+    db: AsyncSession, new: ServiceIn, before: Service | None = None
+) -> dict[str, object]:
+    if new.partner_id:
+        await _find(db, Partner, Partner.id == new.partner_id)
+    priced = await price(db, new, before)
+    written = [str(v) for v in priced["values"].values() if v is not True]  # type: ignore
+    return {
+        **priced,
+        "status": new.status,
+        "date": new.date,
+        "partner_id": new.partner_id,
+        "notes": new.notes,
+        "search": " \n".join([*written, *(e.name for e in new.extras), new.notes]),
+    }
+
+
+async def create_service(
+    member: Member, new: ServiceIn, source: Source = Source.MANUAL
+) -> ServiceDetails:
+    async with tenant(member.company_id) as db:
+        created = Service(
+            id=uuid4(),
+            company_id=member.company_id,
+            created_by=member.person_id,
+            source=Source.CAPTURE if new.capture else source,
+            **await _columns(db, new),
+        )
+        db.add(created)
+        await db.flush()
+        if new.capture:
+            await _review(db, member, new.capture, _flat(new.model_dump(mode="json")))
+        return await _details(db, member, created.id)
+
+
+async def change_service(
+    member: Member, service_id: UUID, new: ServiceIn
+) -> ServiceDetails:
+    async with tenant(member.company_id) as db:
+        found = await _editable_service(db, member, service_id)
+        for field, value in (await _columns(db, new, found)).items():
+            setattr(found, field, value)
+        await db.flush()
+        return await _details(db, member, service_id)
+
+
+async def change_status(
+    member: Member, service_id: UUID, status: ServiceStatus
+) -> ServiceDetails:
+    async with tenant(member.company_id) as db:
+        found = await _editable_service(db, member, service_id)
+        found.status = status
+        await db.flush()
+        return await _details(db, member, service_id)
+
+
+async def delete_service(member: Member, service_id: UUID) -> None:
+    async with tenant(member.company_id) as db:
+        await db.delete(await _editable_service(db, member, service_id))
+
+
+async def share_service(
+    member: Member, service_id: UUID, people: set[int]
+) -> tuple[ServiceDetails, set[int]]:
+    """Exactly with these people of the company. Also says who is new."""
+    async with system() as db:
+        inside = set(
+            await db.scalars(
+                select(Membership.person_id).where(
+                    Membership.company_id == member.company_id,
+                    Membership.person_id.in_(people),
+                )
+            )
+        )
+    if inside != people:
+        raise NotFound()
+    async with tenant(member.company_id) as db:
+        await _editable_service(db, member, service_id)
+        this = ServiceShare.service_id == service_id
+        before = set(await db.scalars(select(ServiceShare.person_id).where(this)))
+        await db.execute(
+            delete(ServiceShare).where(this, ServiceShare.person_id.not_in(people))
+        )
+        db.add_all(
+            ServiceShare(
+                company_id=member.company_id, service_id=service_id, person_id=person
+            )
+            for person in people - before
+        )
+        await db.flush()
+        return await _details(db, member, service_id), people - before
+
+
+async def _editable_service(
+    db: AsyncSession, member: Member, service_id: UUID
+) -> Service:
+    found = await _find(db, Service, Service.id == service_id, visible_services(member))
+    if not _can_edit(member, found.created_by):
+        raise Forbidden()
+    return found
+
+
+async def _find(db: AsyncSession, kind, *where):
+    found = await db.scalar(select(kind).where(*where))
+    if not found:
+        raise NotFound()
+    return found
+
+
+# Expenses
+
+
+def _expense_out(member: Member, expense: Expense, person_name: str) -> ExpenseOut:
+    out = ExpenseOut.model_validate(expense)
+    out.created_by_name = person_name
+    out.can_edit = _can_edit(member, expense.created_by)
+    return out
+
+
+async def expenses(
+    member: Member,
+    offset: int = 0,
+    *,
+    start: date | None = None,
+    end: date | None = None,
+    category: str | None = None,
+    paid: bool | None = None,
+    search: str = "",
+) -> ExpensePage:
+    where = [visible_expenses(member), *_between(Expense.date, start, end)]
+    if category:
+        where.append(Expense.category == category)
+    if paid is not None:
+        where.append(Expense.paid == paid)
+    if search:
+        where.append(_contains(search, Expense.description, Expense.supplier))
+    async with tenant(member.company_id) as db:
+        rows = await db.execute(
+            select(Expense, Person.name)
+            .join(Person, Person.id == Expense.created_by)
+            .where(*where)
+            .order_by(Expense.date.desc(), Expense.created_at.desc(), Expense.id)
+            .limit(PAGE)
+            .offset(offset)
+        )
+        count, amount = (
+            await db.execute(
+                select(func.count(), func.sum(Expense.amount)).where(*where)
+            )
+        ).one()
+        return ExpensePage(
+            items=[_expense_out(member, *row) for row in rows],
+            count=count,
+            total=amount or NOTHING,
+        )
+
+
+async def save_expense(
+    member: Member,
+    new: ExpenseIn,
+    expense_id: UUID | None = None,
+    source: Source = Source.MANUAL,
+) -> ExpenseOut:
+    values = new.model_dump(exclude={"capture"})
+    async with tenant(member.company_id) as db:
+        await forms.require_category(db, new.category)
+        if expense_id:
+            expense = await _editable_expense(db, member, expense_id)
+            for field, value in values.items():
+                setattr(expense, field, value)
+        else:
+            expense = Expense(
+                id=uuid4(),
+                company_id=member.company_id,
+                created_by=member.person_id,
+                source=Source.CAPTURE if new.capture else source,
+                **values,
+            )
+            db.add(expense)
+            if new.capture:
+                await db.flush()
+                await _review(db, member, new.capture, new.model_dump(mode="json"))
+        await db.flush()
+        name = await db.scalar(
+            select(Person.name).where(Person.id == expense.created_by)
+        )
+        return _expense_out(member, expense, name or "")
+
+
+async def delete_expense(member: Member, expense_id: UUID) -> None:
+    async with tenant(member.company_id) as db:
+        await db.delete(await _editable_expense(db, member, expense_id))
+
+
+async def _editable_expense(
+    db: AsyncSession, member: Member, expense_id: UUID
+) -> Expense:
+    # Who only sees their own can change all that they see
+    return await _find(db, Expense, Expense.id == expense_id, visible_expenses(member))
+
+
+# What the AI got right
+
+
+async def _review(db: AsyncSession, member: Member, ref, saved: dict) -> None:
+    """Compares what the AI read with what the person saved."""
+    capture = await db.scalar(
+        select(Capture).where(
+            Capture.id == ref.id, Capture.created_by == member.person_id
+        )
+    )
+    if not capture or ref.position >= len(capture.drafts):
+        raise NotFound()
+    draft = _flat(capture.drafts[ref.position]["fields"])
+    read = [field for field in draft if field in saved]
+    corrected = [field for field in read if not _same(draft[field], saved[field])]
+    # Saving the same one twice doesn't count twice
+    exists = await db.get(CaptureReview, (capture.id, ref.position))
+    if not exists:
+        db.add(
+            CaptureReview(
+                capture_id=capture.id,
+                position=ref.position,
+                company_id=member.company_id,
+                read=read,
+                corrected=corrected,
+            )
+        )
+
+
+def _flat(fields: dict) -> dict:
+    """The fields of the form together with the others."""
+    values = fields.get("values") or {}
+    return {k: v for k, v in fields.items() if k != "values"} | values
+
+
+def _same(one: object, other: object) -> bool:
+    if one == other:
+        return True
+    try:
+        return Decimal(str(one)) == Decimal(str(other))
+    except ArithmeticError:
+        return False
+
+
+# The month
+
+
+def month_range(month: date) -> tuple[date, date]:
+    first = month.replace(day=1)
+    return first, _months_after(first, 1)
+
+
+def _months_after(first: date, months: int) -> date:
+    years, index = divmod(first.month - 1 + months, 12)
+    return date(first.year + years, index + 1, 1)
+
+
+async def overview(member: Member, month: date) -> Overview:
+    """For the staff it is only about what they see."""
+    start, end = month_range(month)
+    counts = Service.status.not_in([ServiceStatus.CANCELLED, ServiceStatus.SCHEDULED])
+    mine, my_expenses = visible_services(member), visible_expenses(member)
+    in_month = and_(mine, counts, Service.date >= start, Service.date < end)
+    spent = and_(my_expenses, Expense.date >= start, Expense.date < end)
+    oldest = _months_after(start, 1 - HISTORY_MONTHS)
+
+    async with tenant(member.company_id) as db:
+
+        async def slices(key, amount, where, *joins) -> list[Slice]:
+            query = select(key, func.sum(amount), func.count()).where(where)
+            query = query.select_from(amount.class_)
+            for join in joins:
+                query = query.outerjoin(*join)
+            rows = await db.execute(query.group_by(key).order_by(func.sum(amount)))
+            return [
+                Slice(key=str(name or ""), amount=total, count=count)
+                for name, total, count in reversed(rows.all())
+            ]
+
+        async def waiting(amount, *where) -> Slice:
+            total, count = (
+                await db.execute(select(func.sum(amount), func.count()).where(*where))
+            ).one()
+            return Slice(key="", amount=total or NOTHING, count=count)
+
+        async def by_month(column, amount, where) -> dict[str, Decimal]:
+            month_of = func.to_char(column, "YYYY-MM")
+            rows = await db.execute(
+                select(month_of, func.sum(amount))
+                .where(where, column >= oldest, column < end)
+                .group_by(month_of)
+            )
+            return {name: total for name, total in rows}
+
+        earned = await by_month(Service.date, Service.total, and_(mine, counts))
+        spent_by = await by_month(Expense.date, Expense.amount, my_expenses)
+        services_count = await db.scalar(select(func.count()).where(in_month))
+        this = f"{start:%Y-%m}"
+        return Overview(
+            month=this,
+            income=earned.get(this, NOTHING),
+            expenses=spent_by.get(this, NOTHING),
+            services=services_count,
+            to_bill=await waiting(
+                Service.total, mine, Service.status == ServiceStatus.DONE
+            ),
+            to_receive=await waiting(
+                Service.total, mine, Service.status == ServiceStatus.BILLED
+            ),
+            to_pay=await waiting(Expense.amount, my_expenses, ~Expense.paid),
+            history=[
+                MonthTotal(
+                    month=(name := f"{_months_after(oldest, index):%Y-%m}"),
+                    income=earned.get(name, NOTHING),
+                    expenses=spent_by.get(name, NOTHING),
+                )
+                for index in range(HISTORY_MONTHS)
+            ],
+            by_partner=await slices(
+                Partner.name,
+                Service.total,
+                in_month,
+                (Partner, Partner.id == Service.partner_id),
+            ),
+            by_form=await slices(
+                Form.name, Service.total, in_month, (Form, Form.id == Service.form_id)
+            ),
+            by_category=await slices(Expense.category, Expense.amount, spent),
+        )
+
+
+# Taking everything out
+
+
+_NOT_EXPORTED = (
+    *("id", "form_id", "partner_id", "created_by"),
+    *("can_edit", "values", "extras", "lines"),
+)
+
+
+def _cell(value: object) -> object:
+    """Numbers with a comma, as Excel wants them in Brazil."""
+    if isinstance(value, Decimal) or (
+        isinstance(value, str) and re.fullmatch(r"[0-9]+\.[0-9]+", value)
+    ):
+        return str(value).replace(".", ",")
+    return _safe_cell("" if value is None else value)
+
+
+def _safe_cell(value: object) -> object:
+    """A text that begins like a formula would run in a spreadsheet."""
+    if isinstance(value, str) and value[:1] in ("=", "+", "-", "@", "\t", "\r"):
+        return f"'{value}"
+    return value
+
+
+async def export(
+    member: Member, kind: str, start: date, end: date
+) -> AsyncIterator[str]:
+    """A CSV that Excel opens with the right accents and columns, in Brazil."""
+    out = io.StringIO()
+    writer = csv.writer(out, delimiter=";")
+    is_service = kind == "services"
+    model = ServiceOut if is_service else ExpenseOut
+    names = [name for name in model.model_fields if name not in _NOT_EXPORTED]
+    # The fields of every form, side by side
+    labels = {
+        field.key: field.label
+        for form in (await forms.forms(member) if is_service else [])
+        for field in form.fields
+    }
+    writer.writerow([*names, *map(_safe_cell, labels.values())])
+    yield "\ufeff" + out.getvalue()
+    offset = 0
+    while True:
+        get = services if is_service else expenses
+        page = await get(member, offset, start=start, end=end)
+        out.seek(0)
+        out.truncate()
+        for item in page.items:
+            row = item.model_dump()
+            values = row.pop("values", {})
+            cells = [row[name] for name in names] + [values.get(key) for key in labels]
+            writer.writerow(map(_cell, cells))
+        yield out.getvalue()
+        offset += PAGE
+        if offset >= page.count:
+            return
+
+
+async def mark_all(
+    member: Member, before: ServiceStatus, after: ServiceStatus, partner_id: UUID | None
+) -> int:
+    """Such as when an insurer pays everything that was billed."""
+    member.require_everything()
+    if (before, after) not in (
+        (ServiceStatus.DONE, ServiceStatus.BILLED),
+        (ServiceStatus.BILLED, ServiceStatus.PAID),
+    ):
+        raise ApiError()
+    where = [visible_services(member), Service.status == before]
+    if partner_id:
+        where.append(Service.partner_id == partner_id)
+    async with tenant(member.company_id) as db:
+        done = await db.execute(update(Service).where(*where).values(status=after))
+        return done.rowcount  # type: ignore[attr-defined]
