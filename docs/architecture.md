@@ -60,6 +60,9 @@ sequenceDiagram
 An email alone never opens an account that already exists. The address of the return is always `/login/arta` of `APP_URL`,
 whatever the browser sends, and it has to be in the panel of ARTA.SSO.
 
+When an account is created or connected, ARTA.SSO also gets the address, place and device of the person, for the email
+about new accounts. They aren't kept here.
+
 ## 2. A wall between companies
 
 Every company is in the same tables, and the database keeps them apart, not only the code:
