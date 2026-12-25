@@ -168,6 +168,8 @@ class AdminCompany(Output):
     created_at: datetime
     suspended: bool
     ai_daily_limit: int | None
+    credits: int | None = None
+    """Left, with the free ones. Empty when ARTA.Credits doesn't answer"""
     ai_calls: int
     ai_cost_usd: float
 

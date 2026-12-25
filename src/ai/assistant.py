@@ -17,6 +17,7 @@ from src.ai.models import File, Message, Tool, ToolCall
 from src.ai.reading import PREFIX, to_record
 from src.mcp_server.server import server
 from src.mcp_server.tools import WRITES, acting_as
+from src.services import credits
 from src.services.access import Member
 
 MAX_ROUNDS = 6
@@ -72,7 +73,13 @@ def _for_models(schema: dict[str, Any]) -> dict[str, Any]:
 async def talk(
     member: Member, turns: list[Turn], files: list[File], today: date
 ) -> Answer:
-    await calls.count_use(member)
+    async with credits.paid(member, credits.action_of(files, alone="question")):
+        return await _talk(member, turns, files, today)
+
+
+async def _talk(
+    member: Member, turns: list[Turn], files: list[File], today: date
+) -> Answer:
     office = await capture.office_of(member)
     system = prompts.assist_prompt(today, member.name, office.company, office.about)
     messages = [Message(turn.role, turn.text) for turn in turns]
