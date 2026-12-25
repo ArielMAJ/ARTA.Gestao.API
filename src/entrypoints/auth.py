@@ -4,15 +4,20 @@ from fastapi import APIRouter, Depends, Request
 
 from src.exceptions.errors import Unavailable
 from src.schemas.accounts import (
+    ArtaAnswer,
+    ArtaCodeIn,
+    ArtaTicketIn,
+    ConnectedLogins,
     EmailIn,
     LoginIn,
+    LoginMethods,
     NewPasswordIn,
     RegisterIn,
     TokenIn,
     TokenOut,
 )
-from src.services import features, sso
-from src.services.access import AnyUser, Authorization, Language
+from src.services import arta_login, features, sso
+from src.services.access import AnyUser, Authorization, Language, current_user
 from src.utils.rate_limits import address_of, consume
 
 router = APIRouter(prefix="/auth", tags=["Login"])
@@ -83,3 +88,48 @@ async def choose_password(
     await _require_emails()
     await consume("links", address)
     await sso.choose_password(new.token, new.password, language)
+
+
+@router.get("/methods")
+async def get_methods() -> LoginMethods:
+    return await arta_login.methods()
+
+
+@router.post("/arta")
+async def open_with_arta(
+    given: ArtaCodeIn,
+    address: Address,
+    language: Language,
+    authorization: Authorization = "",
+) -> ArtaAnswer:
+    """
+    Logs in with the ARTA account, and creates the one of here in the first time. With a
+    login, connects the ARTA account to it.
+    """
+    await consume("login-address", address)
+    if authorization:
+        await current_user(language, authorization)
+    answer = await arta_login.open_with(given.code, given.verifier, authorization)
+    if answer.missing != "account" or not answer.ticket:
+        return answer
+    await consume("register", address)
+    login = await arta_login.create(answer.ticket)
+    return ArtaAnswer(access_token=login.access_token, expires_at=login.expires_at)
+
+
+@router.post("/arta/connect")
+async def connect_arta(given: ArtaTicketIn, address: Address) -> TokenOut:
+    """With the password of the account that is here, which has the same email."""
+    await consume("login-address", address)
+    return await arta_login.connect(given.ticket, given.password)
+
+
+@router.get("/arta")
+async def get_connected(_: AnyUser, authorization: Authorization) -> ConnectedLogins:
+    return await arta_login.connected(authorization)
+
+
+@router.post("/arta/disconnect", status_code=204)
+async def disconnect_arta(_: AnyUser, authorization: Authorization) -> None:
+    """The ARTA account doesn't open this one anymore."""
+    await arta_login.disconnect(authorization)
