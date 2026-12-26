@@ -66,6 +66,12 @@ async def test_expenses(office):
     page = (await office.staff.get(path)).json()
     assert [item["category"] for item in page["items"]] == ["fuel"]
     assert (await office.manager.get(path)).json()["total"] == "2850.50"
+    # The link of one opens only for who can see it
+    one = await office.manager.get(f"{path}/{mine['id']}")
+    assert (one.json()["amount"], one.json()["can_edit"]) == ("350.50", True)
+    hidden = (await office.admin.get(path)).json()["items"][-1]
+    assert hidden["category"] == "salary"
+    assert (await office.staff.get(f"{path}/{hidden['id']}")).status_code == 404
     unknown = await office.admin.post(path, json={**fuel, "category": "nope"})
     assert unknown.status_code == 422
 

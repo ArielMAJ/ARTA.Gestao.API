@@ -134,6 +134,7 @@ class ExpenseOut(Output):
     source: str
     created_by: int
     created_by_name: str = ""
+    created_at: datetime
     can_edit: bool = False
 
 
