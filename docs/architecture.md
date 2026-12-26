@@ -111,7 +111,8 @@ sequenceDiagram
 - The model gets the messages and the drafts that it prepared, and not the results of old tools: they may have changed,
   so it looks again.
 - What it wants to save is always a draft that waits for a yes, and `captures.settled` remembers what was done with each
-  one, so that opening an old conversation doesn't offer it twice.
+  one, so that opening an old conversation doesn't offer it twice. The draft is kept as it was when that happened, with
+  what the person corrected and the id of what was made. It is only to be seen again: nothing is saved from it.
 
 ## 2. A wall between companies
 

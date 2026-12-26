@@ -14,7 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from src.database.engine import tenant
 from src.database.models import Capture, CaptureReview, Chat, ChatMessage
 from src.exceptions.errors import ApiError, NotFound
-from src.schemas.chats import ChatOut, ChatPage, MessageOut, WholeChat
+from src.schemas.chats import ChatOut, ChatPage, MessageOut, SettledIn, WholeChat
 from src.services.access import Member
 from src.utils import cursor
 
@@ -265,8 +265,9 @@ async def remove(member: Member, chat_id: UUID) -> None:
             raise NotFound()
 
 
-async def settle(member: Member, capture_id: UUID, position: int, how: str) -> None:
-    """So that what was saved or left out isn't offered again when it is opened."""
+async def settle(member: Member, capture_id: UUID, done: SettledIn) -> None:
+    """So that what was saved or left out isn't offered again when it is opened, and the
+    conversation shows how it ended."""
     async with tenant(member.company_id) as db:
         kept = await db.scalar(
             select(Capture)
@@ -277,9 +278,18 @@ async def settle(member: Member, capture_id: UUID, position: int, how: str) -> N
             )
             .with_for_update()
         )
-        if not kept or position >= len(kept.drafts):
+        if not kept or done.position >= len(kept.drafts):
             raise NotFound()
-        kept.settled = {**kept.settled, str(position): how}
+        kept.settled = {**kept.settled, str(done.position): done.how}
+        if done.draft:
+            drafts = list(kept.drafts)
+            drafts[done.position] = {
+                **drafts[done.position],
+                **done.draft.model_dump(mode="json"),
+                "unsure": [],
+                "problems": [],
+            }
+            kept.drafts = drafts
 
 
 def first_title(text: str, longest: int = 60) -> str:
