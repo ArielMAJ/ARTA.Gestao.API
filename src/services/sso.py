@@ -169,9 +169,28 @@ def _problem(response: httpx.Response) -> dict:
         return {}
 
 
+# The rules that an admin chooses in the backoffice, and that ARTA.SSO checks
+_REFUSALS = {
+    "registration_closed": ("REGISTRATION_CLOSED", "New accounts are closed."),
+    "not_invited": ("NOT_INVITED", "New accounts are only for some emails."),
+    "accounts_full": ("ACCOUNTS_FULL", "All the accounts are taken."),
+    "not_allowed": ("NOT_ALLOWED", "This account can't log in here."),
+    "too_many_people": ("TOO_MANY_PEOPLE", "Too many people are logged in."),
+}
+
+
+def explain_refusal(response: httpx.Response) -> None:
+    """Says why someone can't have an account here, or can't log in now."""
+    known = _REFUSALS.get(str(_problem(response).get("type")))
+    if response.status_code == 403 and known:
+        code, message = known
+        raise ApiError(message, code=code, status=403)
+
+
 def _expect(response: httpx.Response, path: str) -> None:
     if response.is_success:
         return
+    explain_refusal(response)
     if response.status_code == 401:
         raise NotLoggedIn()
     if response.status_code == 429:

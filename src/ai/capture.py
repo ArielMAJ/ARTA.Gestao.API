@@ -308,6 +308,13 @@ def _parse(reply: Reply) -> tuple[list[Record], str]:
         ) from None
 
 
+def _together(text: str, files: int) -> str:
+    asked = text or "Leia tudo o que está aqui."
+    if files + bool(text) < 2:
+        return asked
+    return f"{asked}\n\n{prompts.TOGETHER}"
+
+
 async def read(ask, text: str, files: list[File], office: Office, today: date) -> Read:
     """Without the database, so that the evaluations use exactly this."""
     system = prompts.read_prompt(
@@ -318,7 +325,7 @@ async def read(ask, text: str, files: list[File], office: Office, today: date) -
         office.setups,
         office.shape,
     )
-    question = Message("user", text or "Leia tudo o que está aqui.", tuple(files))
+    question = Message("user", _together(text, len(files)), tuple(files))
     # The names are in the prompt. With only a schema, what isn't required was left out
     reply = await ask(system, [question])
     try:

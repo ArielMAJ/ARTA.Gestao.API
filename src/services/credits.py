@@ -208,11 +208,14 @@ async def rules() -> CreditRulesOut:
 
 async def change_rules(new: CreditRules, changed_by: int) -> CreditRulesOut:
     body = {**new.model_dump(), "changed_by": str(changed_by)}
+    if not new.metered:
+        # ARTA.Credits keeps the one that it has
+        del body["metered"]
     return _rules(await _manage("PUT", "/rules", json=body))
 
 
 def _rules(found: dict[str, Any]) -> CreditRulesOut:
-    values = {key: found[key] for key in CreditRules.model_fields}
+    values = {key: found.get(key) for key in CreditRules.model_fields}
     values["prices"] = _prices(found["prices"])
     return CreditRulesOut(rules=CreditRules(**values), used_today=found["used_today"])
 

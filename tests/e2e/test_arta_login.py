@@ -35,6 +35,7 @@ async def test_the_types_of_login(client_of, world):
         "google": google,
         "apple": None,
         "github": github,
+        "registration": None,
     }
     # Everyone who opens the page asks for it, and ARTA.SSO only hears it once
     await nobody.get("/auth/methods")
@@ -51,6 +52,7 @@ async def test_the_page_of_the_login_opens_without_arta(client_of, world, answer
         "google": None,
         "apple": None,
         "github": None,
+        "registration": None,
     }
 
 
@@ -275,3 +277,62 @@ async def test_an_email_that_fails_isnt_a_problem_of_the_login(
         failed = await client_of(person).post(path, json={"email": person["email"]})
         assert failed.status_code == 503
         assert failed.json()["error"]["code"] == code
+
+
+REFUSALS = [
+    ("registration_closed", "REGISTRATION_CLOSED"),
+    ("not_invited", "NOT_INVITED"),
+    ("accounts_full", "ACCOUNTS_FULL"),
+    ("not_allowed", "NOT_ALLOWED"),
+    ("too_many_people", "TOO_MANY_PEOPLE"),
+]
+NEW = {"name": "Ana Souza", "email": "ana@example.com", "password": "uma-Senha-9x"}
+
+
+@pytest.mark.parametrize(("why", "code"), REFUSALS)
+async def test_says_why_someone_does_not_get_in(client_of, world, why, code):
+    nobody = client_of(None)
+    for path in ("/user/register", "/auth/token", OPEN, CONNECT):
+        world.sso[path] = refused(403, why)
+    login = {"email": NEW["email"], "password": NEW["password"]}
+    proof = {"ticket": TICKET, "password": "x"}
+    for path, given in (
+        ("/auth/register", NEW),
+        ("/auth/login", login),
+        ("/auth/arta", GIVEN),
+        ("/auth/arta/connect", proof),
+    ):
+        answer = await nobody.post(path, json=given)
+        found = answer.status_code, answer.json()["error"]["code"]
+        assert found == (403, code), path
+
+
+@pytest.mark.parametrize("why", ["project", "x", None])
+async def test_another_refusal_is_not_explained(client_of, world, why):
+    """Such as a wrong key of this server, which is only for the log."""
+    world.sso["/auth/token"] = refused(403, why)
+    login = {"email": NEW["email"], "password": NEW["password"]}
+    answer = await client_of(None).post("/auth/login", json=login)
+    assert (answer.status_code, answer.json()["error"]["code"]) == (
+        503,
+        "SSO_UNAVAILABLE",
+    )
+
+
+@pytest.mark.parametrize("who", ["list", "nobody", "full"])
+async def test_the_page_knows_who_can_create_an_account(client_of, world, who):
+    world.sso["/auth/methods"] = ok(methods=["password"], registration=who)
+    assert (await client_of(None).get("/auth/methods")).json()["registration"] == who
+
+
+async def test_a_new_state_does_not_break_the_page(client_of, world):
+    world.sso["/auth/methods"] = ok(methods=["password"], registration="new")
+    answer = await client_of(None).get("/auth/methods")
+    assert (answer.status_code, answer.json()["registration"]) == (200, None)
+
+
+async def test_an_account_that_was_created_without_getting_in(client_of, world):
+    world.sso["/user/register"] = ok(is_email_sent=None)
+    world.sso["/auth/token"] = refused(403, "too_many_people")
+    answer = await client_of(None).post("/auth/register", json=NEW)
+    assert answer.json()["error"]["code"] == "ACCOUNT_CREATED"

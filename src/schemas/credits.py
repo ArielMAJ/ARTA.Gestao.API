@@ -31,6 +31,9 @@ class CreditsOut(Output):
     day_resets_at: datetime
     unlimited: bool
     prices: dict[Action, int]
+    """With a `currency`, about how much each one is. The right one is of each use"""
+    currency: str | None = None
+    """When each credit is a cent of it"""
     support: Support
 
 
@@ -61,6 +64,18 @@ class GiftIn(Input):
     """Negative takes them back"""
 
 
+class Metered(Input):
+    """How a price comes from what the use cost. Only for admins of the platform"""
+
+    currency: Annotated[str, Field(pattern=r"^[A-Z]{3}$")]
+    rate: Annotated[float, Field(gt=0, le=10_000, allow_inf_nan=False)]
+    """How much one dollar is"""
+    times: Annotated[float, Field(ge=1, le=1_000, allow_inf_nan=False)] = 1
+    minimum: Amount = 0
+    step: Annotated[int, Field(ge=1, le=1_000)] = 1
+    most: Annotated[int, Field(ge=1, le=1_000_000)] = 1_000_000
+
+
 class CreditRules(Input):
     starting_credits: Amount = 0
     allowance: Amount = 0
@@ -68,6 +83,8 @@ class CreditRules(Input):
     owner_daily_limit: Amount | None = None
     project_daily_limit: Amount | None = None
     prices: dict[Action, Price] = {}
+    metered: Metered | None = None
+    """Begins in ARTA.Credits, as what each company has changes with it"""
 
 
 class CreditRulesOut(Output):

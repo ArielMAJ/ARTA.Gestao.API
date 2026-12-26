@@ -1,6 +1,6 @@
 [project]
 name = "arta-gestao-api"
-version = "0.17.0"
+version = "0.18.0"
 description = "Services and expenses of small companies, with forms and prices that each one chooses, and AI that reads their notebook."
 authors = [{ name = "Ariel Menezes", email = "69123486+ArielMAJ@users.noreply.github.com" }]
 requires-python = ">=3.12,<3.14"

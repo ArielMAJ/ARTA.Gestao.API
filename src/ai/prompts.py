@@ -71,6 +71,11 @@ por unidade (por km, por hora), use um registro com `kind` "request" e o pedido 
 `description`, com as palavras dela. Pedidos diferentes são registros diferentes. O que é \
 novo e aconteceu continua sendo service ou expense."""
 
+TOGETHER = """\
+(Tudo neste envio vai junto: leia as fotos, os áudios e o texto como um conjunto. Um pode \
+completar ou corrigir o outro, como um áudio que explica a foto. O que aparece em mais de \
+um é um registro só, e vale o que foi dito por último.)"""
+
 REPAIR = """\
 Conferi o que você leu e encontrei isto:
 {problems}
