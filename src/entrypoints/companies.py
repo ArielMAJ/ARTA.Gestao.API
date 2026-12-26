@@ -13,7 +13,6 @@ from src.schemas.accounts import (
     RoleIn,
     TeamOut,
     TokenIn,
-    Visit,
 )
 from src.schemas.forms import Category, FormIn, FormOut, SettingsIn, SettingsOut
 from src.services import companies, features, forms
@@ -55,6 +54,19 @@ async def change_company(member: CompanyAdmin, new: CompanyChange) -> MyCompany:
 @router.post("/companies/{company_id}/delete", status_code=204, dependencies=changes)
 async def delete_company(member: CompanyAdmin, confirmation: CompanyDeletion) -> None:
     await companies.remove(member, confirmation.cnpj)
+
+
+@router.post("/companies/{company_id}/restore", dependencies=changes)
+async def restore_company(user: CurrentUser, company_id: UUID) -> MyCompany:
+    return await companies.restore(user, company_id)
+
+
+@router.post("/companies/{company_id}/erase", status_code=204, dependencies=changes)
+async def erase_company(
+    user: CurrentUser, company_id: UUID, confirmation: CompanyDeletion
+) -> None:
+    """One that was already deleted, for good."""
+    await companies.erase(user, company_id, confirmation.cnpj)
 
 
 @router.get("/companies/{company_id}/team")
@@ -102,11 +114,6 @@ async def accept_link(user: CurrentUser, link: TokenIn) -> dict[str, UUID]:
 @router.post("/invitations/{invitation_id}/accept", dependencies=changes)
 async def accept(user: CurrentUser, invitation_id: UUID) -> dict[str, UUID]:
     return {"company_id": await companies.accept(user, invitation_id)}
-
-
-@router.get("/companies/{company_id}/visits")
-async def visits(member: CompanyAdmin) -> list[Visit]:
-    return await companies.visits(member)
 
 
 # What each company chose to write down

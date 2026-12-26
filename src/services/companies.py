@@ -6,7 +6,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import IntegrityError
 
 from src.database.engine import system
-from src.database.models import Company, Invitation, Membership, Person, PlatformVisit
+from src.database.models import Company, Invitation, Membership, Person
 from src.exceptions.errors import ApiError, Conflict, Forbidden, NotFound
 from src.schemas.accounts import (
     CompanyChange,
@@ -19,9 +19,9 @@ from src.schemas.accounts import (
     NewInvitation,
     PersonOut,
     TeamOut,
-    Visit,
 )
-from src.services import features, forms, notifications, sso
+from src.schemas.history import Action, Module
+from src.services import features, forms, history, notifications, sso
 from src.services.access import Member, User
 from src.utils.enums import Role
 from src.utils.rate_limits import consume
@@ -31,7 +31,7 @@ INVITATION_DAYS = 7
 
 
 async def about(user: User) -> Me:
-    companies, invitations = [], []
+    companies, invitations, deleted = [], [], []
     if not user.must_confirm_email:
         async with system() as db:
             mine = await db.execute(
@@ -40,7 +40,11 @@ async def about(user: User) -> Me:
                 .where(Membership.person_id == user.id)
                 .order_by(Company.name)
             )
-            companies = [_my_company(company, role) for role, company in mine]
+            for role, company in mine:
+                if not company.deleted_at:
+                    companies.append(_my_company(company, role))
+                elif role == Role.ADMIN:
+                    deleted.append(_my_company(company, role))
             # Without emails nobody proved to have this address, so an invitation only
             # opens by its link
             if await features.has(user.email, features.EMAILS):
@@ -48,7 +52,11 @@ async def about(user: User) -> Me:
                     select(Invitation, Company.name, Person.name)
                     .join(Company, Company.id == Invitation.company_id)
                     .join(Person, Person.id == Invitation.invited_by)
-                    .where(Invitation.email == user.email, _still_works())
+                    .where(
+                        Invitation.email == user.email,
+                        Company.deleted_at.is_(None),
+                        _still_works(),
+                    )
                 )
                 invitations = [
                     MyInvitation(
@@ -65,6 +73,7 @@ async def about(user: User) -> Me:
         features=sorted(await features.active(user.email)),
         companies=companies,
         invitations=invitations,
+        deleted_companies=deleted,
     )
 
 
@@ -76,6 +85,7 @@ def _my_company(company: Company, role: str) -> MyCompany:
         phone=company.phone,
         city=company.city,
         color=company.color,
+        currency=company.currency,
         role=Role(role),
         suspended=company.suspended_at is not None,
     )
@@ -93,6 +103,15 @@ async def create(user: User, new: CompanyIn) -> MyCompany:
                 Membership(company_id=company.id, person_id=user.id, role=Role.ADMIN)
             )
             forms.add_template(db, company.id, new.template)
+            history.write(
+                db,
+                company.id,
+                user.id,
+                Module.SETTINGS,
+                Action.CREATED,
+                company.id,
+                company.name,
+            )
     except IntegrityError:
         raise Conflict(
             "This CNPJ is already registered. Ask who takes care of it to invite you.",
@@ -104,15 +123,75 @@ async def create(user: User, new: CompanyIn) -> MyCompany:
 async def change(member: Member, new: CompanyChange) -> MyCompany:
     async with system() as db:
         company = await db.get_one(Company, member.company_id)
-        for field, value in new.model_dump().items():
+        values = new.model_dump(exclude_none=True)
+        before = {name: getattr(company, name) for name in values}
+        for field, value in values.items():
             setattr(company, field, value)
+        if changed := history.changes(before, values):
+            history.record(
+                db,
+                member,
+                Module.SETTINGS,
+                Action.CHANGED,
+                company.id,
+                company.name,
+                changes=changed,
+            )
     return _my_company(company, member.role)
 
 
 async def remove(member: Member, cnpj: str) -> None:
-    """With everything that is of it. The database deletes the rest."""
+    """It stops opening for everyone, and its admins can still bring it back."""
     async with system() as db:
         company = await db.get_one(Company, member.company_id)
+        if company.cnpj != cnpj:
+            raise ApiError("This is another CNPJ.", code="OTHER_CNPJ")
+        company.deleted_at = datetime.now(UTC)
+        history.record(
+            db,
+            member,
+            Module.SETTINGS,
+            Action.DELETED,
+            company.id,
+            company.name,
+        )
+
+
+async def _deleted_of(db, user: User, company_id: UUID) -> Company:
+    membership = await db.get(Membership, (company_id, user.id))
+    company = await db.get(Company, company_id, with_for_update=True)
+    is_admin = membership and membership.role == Role.ADMIN
+    if not (company and company.deleted_at and is_admin):
+        raise NotFound()
+    return company
+
+
+async def restore(user: User, company_id: UUID) -> MyCompany:
+    try:
+        async with system() as db:
+            company = await _deleted_of(db, user, company_id)
+            company.deleted_at = None
+            await db.flush()
+            history.write(
+                db,
+                company.id,
+                user.id,
+                Module.SETTINGS,
+                Action.RESTORED,
+                company.id,
+                company.name,
+            )
+            return _my_company(company, Role.ADMIN)
+    except IntegrityError:
+        raise Conflict(
+            "Another company is registered with this CNPJ.", code="CNPJ_IN_USE"
+        ) from None
+
+
+async def erase(user: User, company_id: UUID, cnpj: str) -> None:
+    """With everything that is of it, for good. The database deletes the rest."""
+    async with system() as db:
+        company = await _deleted_of(db, user, company_id)
         if company.cnpj != cnpj:
             raise ApiError("This is another CNPJ.", code="OTHER_CNPJ")
         await db.delete(company)
@@ -121,7 +200,14 @@ async def remove(member: Member, cnpj: str) -> None:
 async def team(member: Member) -> TeamOut:
     async with system() as db:
         people = await db.execute(
-            select(Person.id, Person.name, Person.email, Membership.role)
+            select(
+                Person.id,
+                Person.name,
+                Person.email,
+                Person.seen_at,
+                Membership.role,
+                Membership.created_at.label("joined_at"),
+            )
             .join(Membership, Membership.person_id == Person.id)
             .where(Membership.company_id == member.company_id)
             .order_by(Membership.created_at)
@@ -200,6 +286,15 @@ async def invite(
             )
             .returning(Invitation)
         )
+        history.record(
+            db,
+            member,
+            Module.TEAM,
+            Action.INVITED,
+            invitation.id,
+            new.email,
+            role=new.role,
+        )
     path = f"/invite#token={secret}"
     emailed = False
     if await features.has(new.email, features.EMAILS):
@@ -224,6 +319,15 @@ async def cancel_invitation(member: Member, invitation_id: UUID) -> None:
         if not invitation or invitation.company_id != member.company_id:
             raise NotFound()
         _require_above(member, Role(invitation.role))
+        history.record(
+            db,
+            member,
+            Module.TEAM,
+            Action.CANCELLED,
+            invitation.id,
+            invitation.email,
+            role=invitation.role,
+        )
         await db.delete(invitation)
 
 
@@ -260,6 +364,18 @@ async def _accept(user: User, which) -> UUID:
             )
             .on_conflict_do_nothing()
         )
+        inviter = await db.get_one(Person, invitation.invited_by)
+        history.write(
+            db,
+            invitation.company_id,
+            user.id,
+            Module.TEAM,
+            Action.JOINED,
+            user.id,
+            user.name,
+            role=invitation.role,
+            invited_by=inviter.name,
+        )
         return invitation.company_id
 
 
@@ -270,6 +386,17 @@ async def change_role(member: Member, person_id: int, role: Role) -> None:
             raise NotFound()
         if role is not Role.ADMIN:
             await _require_another_admin(db, member, person_id)
+        if one.role != role:
+            person = await db.get_one(Person, person_id)
+            history.record(
+                db,
+                member,
+                Module.TEAM,
+                Action.CHANGED,
+                person_id,
+                person.name,
+                changes=[history.change("role", one.role, role, kind="role")],
+            )
         one.role = role
 
 
@@ -282,20 +409,18 @@ async def remove_person(member: Member, person_id: int) -> None:
         if person_id != member.person_id:
             _require_above(member, Role(one.role))
         await _require_another_admin(db, member, person_id)
-        await db.delete(one)
-
-
-async def visits(member: Member) -> list[Visit]:
-    """When someone who takes care of the platform looked at this company."""
-    async with system() as db:
-        rows = await db.execute(
-            select(Person.name, PlatformVisit.day)
-            .join(Person, Person.id == PlatformVisit.person_id)
-            .where(PlatformVisit.company_id == member.company_id)
-            .order_by(PlatformVisit.day.desc())
-            .limit(50)
+        person = await db.get_one(Person, person_id)
+        left = person_id == member.person_id
+        history.record(
+            db,
+            member,
+            Module.TEAM,
+            Action.LEFT if left else Action.REMOVED,
+            person_id,
+            person.name,
+            role=one.role,
         )
-        return [Visit(name=name, day=day) for name, day in rows]
+        await db.delete(one)
 
 
 def _still_works():

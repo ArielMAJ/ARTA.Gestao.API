@@ -34,6 +34,7 @@ async def make(office, form=HOUSE):
 
 async def write(office, form, status=201, **values):
     body = {"form_id": form["id"], "date": "2026-12-13", "values": values}
+    body["notes"] = "Casa da praia"
     response = await office.staff.post(f"{office.url}/services", json=body)
     assert response.status_code == status, response.text
     return response.json()
@@ -97,12 +98,13 @@ async def test_changing_a_form_does_not_change_the_past(office):
 
 async def test_a_form_that_is_not_used_anymore(office):
     form = await make(office)
-    service = await write(office, form, rooms=1)
+    service = await write(office, form, rooms=1, room_rate=90)
     archive = f"{office.url}/forms/{form['id']}/archive"
     assert (await office.admin.post(archive)).status_code == 204
     refused = await write(office, form, 400, rooms=1)
     assert refused["error"]["code"] == "FORM_ARCHIVED"
-    body = {"form_id": form["id"], "date": "2026-12-14", "values": {"rooms": 1}}
+    body = {"form_id": form["id"], "date": "2026-12-14", "notes": "x"}
+    body["values"] = {"rooms": 1, "room_rate": 90}
     changed = await office.staff.put(
         f"{office.url}/services/{service['id']}", json=body
     )

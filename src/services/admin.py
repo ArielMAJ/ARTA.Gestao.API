@@ -36,7 +36,11 @@ async def companies(search: str, offset: int) -> list[AdminCompany]:
     recent = [AiCall.company_id == Company.id, AiCall.created_at >= _since()]
     uses = select(func.count()).where(*recent).scalar_subquery()
     cost = select(func.sum(AiCall.cost_usd)).where(*recent).scalar_subquery()
-    query = select(Company, people, uses, cost).order_by(Company.created_at.desc())
+    query = (
+        select(Company, people, uses, cost)
+        .where(Company.deleted_at.is_(None))
+        .order_by(Company.created_at.desc())
+    )
     if search:
         query = query.where(
             Company.name.icontains(search, autoescape=True)
@@ -55,6 +59,7 @@ def _company(
         id=company.id,
         cnpj=company.cnpj,
         name=company.name,
+        currency=company.currency,
         people=people,
         created_at=company.created_at,
         suspended=company.suspended_at is not None,
@@ -84,10 +89,10 @@ async def totals() -> dict:
             )
 
         return {
-            "companies": await count(Company),
+            "companies": await count(Company, Company.deleted_at.is_(None)),
             "people": await count(Person),
             "active_people": await count(Person, Person.seen_at >= _since()),
-            "services": await count(Service),
+            "services": await count(Service, Service.deleted_at.is_(None)),
             "services_by_ai": await count(
                 Service, Service.source.in_(["capture", "assistant", "mcp"])
             ),

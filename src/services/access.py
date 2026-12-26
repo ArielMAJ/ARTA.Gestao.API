@@ -1,17 +1,19 @@
 """Who is asking, and what they can do. Every request goes through here."""
 
+import hashlib
 import time
 from dataclasses import dataclass
 from typing import Annotated
 from uuid import UUID
 
 from fastapi import Depends, Header, Request
+from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.sql import func
 
 from src.config.env import Config
 from src.database.engine import system
-from src.database.models import Company, Membership, Person, PlatformVisit
+from src.database.models import Company, Event, Membership, Person, PlatformVisit
 from src.exceptions.errors import ApiError, Forbidden, NotFound, NotLoggedIn
 from src.services import features, sso
 from src.utils.enums import Role
@@ -55,6 +57,7 @@ class Member:
     role: Role
     company_creator: int
     """Who created the company"""
+    currency: str = "BRL"
     ai_daily_limit: int | None = None
 
     @property
@@ -72,7 +75,7 @@ async def current_user(language: Language, authorization: Authorization = "") ->
         raise NotLoggedIn()
     account = await sso.who_is(authorization, language)
     await consume("account", account.id)
-    await _remember(account)
+    await _remember(account, authorization)
     confirmed = account.is_email_confirmed or not await features.has(
         account.email, features.EMAILS
     )
@@ -130,7 +133,9 @@ async def member_of(
         company = await db.get(Company, company_id)
         membership = await db.get(Membership, (company_id, person_id))
         person = await db.get(Person, person_id)
-        if not company or not person or not (membership or visitor):
+        if not company or company.deleted_at or not person:
+            raise NotFound()
+        if not (membership or visitor):
             raise NotFound()
         if not membership:
             await db.execute(
@@ -152,6 +157,7 @@ async def member_of(
         company_name=company.name,
         role=Role(membership.role) if membership else Role.PLATFORM,
         company_creator=company.created_by,
+        currency=company.currency,
         ai_daily_limit=company.ai_daily_limit,
     )
 
@@ -183,21 +189,45 @@ async def count_change(user: CurrentUser) -> None:
 
 
 REMEMBER_FOR = 60
-_seen: dict[tuple[int, str, str], float] = {}
+_seen: dict[tuple[int, str, str, str], float] = {}
 
 
-async def _remember(account: sso.Account) -> None:
-    """The name and the email as they are now, without writing them in every request."""
-    key = (account.id, account.name, account.email)
+async def _remember(account: sso.Account, authorization: str) -> None:
+    """The name and the email as they are now, without writing them in every request.
+    Also when it is a new login, for the history of the companies of this person."""
+    login = hashlib.sha256(authorization.encode()).hexdigest()
+    key = (account.id, account.name, account.email, login)
     if _seen.get(key, 0) > time.monotonic():
         return
-    values = {"name": account.name, "email": account.email, "seen_at": func.now()}
+    values = {
+        "name": account.name,
+        "email": account.email,
+        "seen_at": func.now(),
+        "login": login,
+    }
     async with system() as db:
+        # Locked, so that two requests of the same login don't count as two
+        before = await db.scalar(
+            select(Person.login).where(Person.id == account.id).with_for_update()
+        )
         await db.execute(
             insert(Person)
             .values(id=account.id, **values)
             .on_conflict_do_update(index_elements=[Person.id], set_=values)
         )
+        if before and before != login:
+            companies = await db.scalars(
+                select(Membership.company_id).where(Membership.person_id == account.id)
+            )
+            db.add_all(
+                Event(
+                    company_id=company_id,
+                    person_id=account.id,
+                    module="logins",
+                    action="logged_in",
+                )
+                for company_id in companies
+            )
     if len(_seen) >= 1000:
         _seen.clear()
     _seen[key] = time.monotonic() + REMEMBER_FOR

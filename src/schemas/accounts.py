@@ -1,4 +1,4 @@
-from datetime import date, datetime
+from datetime import datetime
 from typing import Annotated, Literal
 from uuid import UUID
 
@@ -115,12 +115,20 @@ Color = Literal[
 """The app has the same ones, with what each one looks like"""
 
 
+Currency = Literal[
+    *("BRL", "USD", "EUR", "GBP", "CAD"),
+    *("ARS", "BOB", "CLP", "COP", "MXN"),
+    *("PEN", "PYG", "UYU", "AOA", "MZN"),
+]
+
+
 class CompanyIn(Input):
     cnpj: Cnpj
     name: text(120, 2)
     phone: text(30) = ""
     city: text(80) = ""
     color: Color = "blue"
+    currency: Currency = "BRL"
     template: Literal["towing", "general"] = "towing"
     """What it begins with. Everything can be changed afterwards"""
 
@@ -130,6 +138,8 @@ class CompanyChange(Input):
     phone: text(30) = ""
     city: text(80) = ""
     color: Color = "blue"
+    currency: Currency | None = None
+    """Empty to keep the one that it has"""
 
 
 class CompanyDeletion(Input):
@@ -145,6 +155,7 @@ class MyCompany(Output):
     phone: str
     city: str
     color: str
+    currency: str
     role: Role
     suspended: bool
 
@@ -165,6 +176,8 @@ class Me(Output):
     features: list[str]
     companies: list[MyCompany]
     invitations: list[MyInvitation]
+    deleted_companies: list[MyCompany]
+    """Of which this person is an admin, and can still bring back"""
 
 
 class PersonOut(Output):
@@ -172,6 +185,8 @@ class PersonOut(Output):
     name: str
     email: str
     role: Role
+    joined_at: datetime
+    seen_at: datetime
 
 
 class InvitationIn(Input):
@@ -223,6 +238,7 @@ class AdminCompany(Output):
     id: UUID
     cnpj: str
     name: str
+    currency: str
     people: int
     created_at: datetime
     suspended: bool
@@ -236,8 +252,3 @@ class AdminCompany(Output):
 class AdminCompanyChange(Input):
     suspended: bool
     ai_daily_limit: Annotated[int, Field(ge=0, le=10_000)] | None = None
-
-
-class Visit(Output):
-    name: str
-    day: date

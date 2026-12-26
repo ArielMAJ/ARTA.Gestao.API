@@ -136,6 +136,11 @@ async def delete_service(member: CurrentMember, service_id: UUID) -> None:
     await business.delete_service(member, service_id)
 
 
+@router.post("/services/{service_id}/restore", dependencies=changes)
+async def restore_service(member: CurrentMember, service_id: UUID) -> ServiceDetails:
+    return await business.restore_service(member, service_id)
+
+
 @router.put("/services/{service_id}/shares", dependencies=changes)
 async def share_service(
     member: CurrentMember,
@@ -215,6 +220,11 @@ async def change_expense(
 @router.delete("/expenses/{expense_id}", status_code=204, dependencies=changes)
 async def delete_expense(member: CurrentMember, expense_id: UUID) -> None:
     await business.delete_expense(member, expense_id)
+
+
+@router.post("/expenses/{expense_id}/restore", dependencies=changes)
+async def restore_expense(member: CurrentMember, expense_id: UUID) -> ExpenseOut:
+    return await business.restore_expense(member, expense_id)
 
 
 @router.get("/export/{kind}.csv")

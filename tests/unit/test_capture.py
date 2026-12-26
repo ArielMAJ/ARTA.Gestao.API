@@ -165,3 +165,63 @@ def test_another_rate_does_not_hide_a_misread_digit():
     one = draft(**{**TRIP, "f_km": 310}, f_dirt_km_rate=5, written_total=1250)
     assert one.problems == ["TOTAL_DIFFERENT"]
     assert "dirt_km" not in one.fields["values"]
+
+
+# What the company does from now on
+
+
+ADMIN = Office(
+    "Teste",
+    FORMS,
+    TOWING.categories,
+    TOWING.vocabulary,
+    [INSURER],
+    ("partner", "category", "form", "field"),
+)
+
+
+def setup(office=ADMIN, **raw):
+    return to_draft(to_record(raw), office, TODAY)
+
+
+def test_a_new_payer_with_its_prices():
+    one = setup(kind="partner", name="Seguradora X", form="Guincho", f_exit_fee=210)
+    assert one.fields["name"] == "Seguradora X"
+    assert one.fields["rates"] == {str(FORMS[0].id): {"exit_fee": "210.00"}}
+
+
+def test_prices_of_a_payer_that_exists():
+    one = setup(kind="partner", name="seguros norte", form="Guincho", f_exit_fee=210)
+    assert one.fields["id"] == str(INSURER.id)
+    assert one.fields["rates"][str(FORMS[0].id)] == {
+        "exit_fee": "210.00",
+        "km_rate": "3.50",
+    }
+
+
+def test_a_new_type_of_service():
+    one = setup(
+        kind="form",
+        name="Lavagem",
+        fields=[{"label": "Preço", "type": "money"}, {"label": "Cor", "type": "text"}],
+    )
+    form = one.fields["form"]
+    labels = [field["label"] for field in form["fields"]]
+    assert labels == ["Cliente", "Contato", "Preço", "Cor"]
+    assert [line["amount"] for line in form["lines"]] == ["preco"]
+
+
+def test_a_new_field():
+    asked = [{"label": "Seguradora do carro", "type": "text"}]
+    one = setup(kind="field", form="guincho", fields=asked)
+    assert one.fields["id"] == str(FORMS[0].id)
+    assert one.fields["form"]["fields"][-1]["label"] == "Seguradora do carro"
+    # Without saying where, there is nothing to do
+    assert not setup(kind="field", fields=asked).fields
+
+
+def test_who_cannot_change_the_company_only_writes_services():
+    schema = answer_schema(FORMS, TOWING.categories)
+    kinds = schema["properties"]["records"]["items"]["properties"]["kind"]["enum"]
+    assert kinds == ["service", "expense"]
+    assert setup(OFFICE, kind="category", name="Fardas").kind == "service"
