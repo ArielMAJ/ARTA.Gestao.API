@@ -248,5 +248,5 @@ def test_a_new_field():
 def test_who_cannot_change_the_company_only_writes_services():
     schema = answer_schema(FORMS, TOWING.categories)
     kinds = schema["properties"]["records"]["items"]["properties"]["kind"]["enum"]
-    assert kinds == ["service", "expense"]
+    assert kinds == ["service", "expense", "request"]
     assert setup(OFFICE, kind="category", name="Fardas").kind == "service"

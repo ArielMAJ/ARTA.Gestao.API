@@ -16,7 +16,7 @@ from src.ai import calls, capture, prompts
 from src.ai.models import File, Message, Tool, ToolCall
 from src.ai.reading import PREFIX, to_record
 from src.mcp_server.server import server
-from src.mcp_server.tools import WRITES, acting_as
+from src.mcp_server.tools import DRAFTED, acting_as, is_for
 from src.services import credits
 from src.services.access import Member
 
@@ -38,12 +38,11 @@ class Answer(BaseModel):
     drafts: list[dict[str, Any]] = []
 
 
-async def _tools() -> list[Tool]:
+async def _tools(member: Member) -> list[Tool]:
     return [
         Tool(tool.name, tool.description or "", _for_models(tool.input_schema))
         for tool in await server.list_tools()
-        # Changing something that exists is done in its page
-        if tool.name != "change_service"
+        if is_for(member, tool.name)
     ]
 
 
@@ -67,26 +66,39 @@ def _for_models(schema: dict[str, Any]) -> dict[str, Any]:
             and key != "$defs"
         }
 
-    return simple(schema)
+    made = simple(schema)
+    # Here the person confirms in the app, and not by a word of the model
+    made.get("properties", {}).pop("confirmed", None)
+    return made
 
 
 async def talk(
     member: Member, turns: list[Turn], files: list[File], today: date
 ) -> Answer:
     async with credits.paid(member, credits.action_of(files, alone="question")):
-        return await _talk(member, turns, files, today)
+        office = await capture.office_of(member)
+        text, used, drafts = await work(member, office, turns, files, today)
+    answer = Answer(text=text, used=used)
+    if drafts:
+        kept = await capture.keep(member, "assistant", drafts)
+        answer.capture_id, answer.drafts = kept.id, kept.drafts
+    return answer
 
 
-async def _talk(
-    member: Member, turns: list[Turn], files: list[File], today: date
-) -> Answer:
-    office = await capture.office_of(member)
+async def work(
+    member: Member,
+    office: capture.Office,
+    turns: list[Turn],
+    files: list[File],
+    today: date,
+) -> tuple[str, list[str], list[capture.Draft]]:
+    """What it says, the tools that it used, and what it prepared. Saves nothing."""
     system = prompts.assist_prompt(
         today, member.name, office.company, office.about, member.currency
     )
     messages = [Message(turn.role, turn.text) for turn in turns]
     messages[-1] = Message("user", turns[-1].text, tuple(files))
-    tools = await _tools()
+    tools = await _tools(member)
     offered = {tool.name for tool in tools}
     drafts: list[capture.Draft] = []
     used: list[str] = []
@@ -103,23 +115,20 @@ async def _talk(
         for call in reply.calls:
             if call.name not in offered:
                 result = "Error: there is no tool with this name."
-            elif call.name in WRITES:
+            elif call.name in DRAFTED:
                 result = _draft(office, call, drafts, today)
             else:
-                result = await _run(member, call)
+                result = await _run(member, call, drafts)
             used.append(call.name)
             messages.append(Message("tool", result[:MAX_ANSWER], answers=call))
-    answer = Answer(text=text.strip(), used=list(dict.fromkeys(used)))
-    if drafts:
-        kept = await capture.keep(member, "assistant", drafts)
-        answer.capture_id, answer.drafts = kept.id, kept.drafts
-    return answer
+    return text.strip(), list(dict.fromkeys(used)), drafts
 
 
-async def _run(member: Member, call: ToolCall) -> str:
+async def _run(member: Member, call: ToolCall, drafts: list[capture.Draft]) -> str:
+    given = {k: v for k, v in call.arguments.items() if k != "confirmed"}
     try:
-        with acting_as(member):
-            result = await server.call_tool(call.name, call.arguments)
+        with acting_as(member, drafts):
+            result = await server.call_tool(call.name, given)
         structured = getattr(result, "structured_content", None)
         return json.dumps(structured, ensure_ascii=False, default=str)
     except ToolError as error:
@@ -136,7 +145,7 @@ def _draft(
     """Goes through the same checks of what is read in a photo."""
     if len(drafts) >= capture.MAX_RECORDS:
         return "Error: too many drafts. Ask the person to confirm these first."
-    given = dict(call.arguments)
+    given = {k: v for k, v in call.arguments.items() if k != "confirmed"}
     fields = given.pop("values", None) or []
     is_expense = call.name == "create_expense"
     given["kind"] = "expense" if is_expense else "service"

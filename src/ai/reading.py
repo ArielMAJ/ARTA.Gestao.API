@@ -119,7 +119,7 @@ def answer_schema(
 ) -> dict[str, Any]:
     """In the part of JSON Schema that every provider takes."""
     properties: dict[str, Any] = {
-        "kind": _one_of(["service", "expense", *setups]),
+        "kind": _one_of(["service", "expense", *setups, "request"]),
         "form": _one_of(form.name for form in forms),
         "date": _text("AAAA-MM-DD"),
         "status": _one_of(ServiceStatus),

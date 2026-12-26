@@ -53,6 +53,11 @@ class Draft:
     """Written there and not registered yet"""
     written_total: str | None = None
 
+    changes: list[dict[str, Any]] = field(default_factory=list)
+    """Of something that exists: what it was and what it will be, as in the history"""
+    name: str = ""
+    """Of what changes, as people know it"""
+
     is_bare: bool = False
     """A service of which only the price came"""
 
