@@ -53,6 +53,10 @@ class TokenOut(Output):
     expires_at: datetime
 
 
+Provider = Literal["google", "apple", "arta"]
+"""Accounts of somewhere else that open the ones of here"""
+
+
 class ArtaLogin(Output):
     authorize_url: str
     client_id: str
@@ -62,12 +66,14 @@ class LoginMethods(Output):
     """The types of login that are on."""
 
     password: bool
+    google: ArtaLogin | None = None
+    apple: ArtaLogin | None = None
     arta: ArtaLogin | None = None
-    """Where to send the person"""
+    """Where to send the person, in each one"""
 
 
 class ArtaCodeIn(Input):
-    """What came back from the ARTA account, and what only who began it has (PKCE)."""
+    """What came back from the other account, and what only who began it has (PKCE)."""
 
     code: Annotated[str, Field(min_length=20, max_length=100)]
     verifier: Annotated[str, Field(pattern=r"^[A-Za-z0-9._~-]{43,128}$")]
@@ -92,7 +98,12 @@ class ConnectedLogins(Output):
     """How the person can come back."""
 
     arta: bool
+    providers: list[Provider]
     has_password: bool
+
+
+class ProviderIn(Input):
+    provider: Provider = "arta"
 
 
 Color = Literal[

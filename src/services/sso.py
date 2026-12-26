@@ -11,6 +11,15 @@ from src.config.env import Config
 from src.exceptions.errors import ApiError, NotLoggedIn, TooMany, Unavailable
 from src.schemas.accounts import TokenOut
 from src.services.arta import ask
+from src.utils.visitors import visitor
+
+# What ARTA.SSO tells the owner about. Nothing else needs to know who is asking.
+CREATE_OR_CONNECT = {
+    "/user/register",
+    "/auth/external/open",
+    "/auth/external/create",
+    "/auth/external/connect",
+}
 
 
 @dataclass(frozen=True)
@@ -176,7 +185,7 @@ async def _sso(
     authorization: str = "",
     **body: object,
 ) -> httpx.Response:
-    headers = {}
+    headers = dict(visitor.get() or {}) if path in CREATE_OR_CONNECT else {}
     if language:
         headers["Accept-Language"] = language
     if authorization:
