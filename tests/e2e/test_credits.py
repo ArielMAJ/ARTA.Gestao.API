@@ -73,6 +73,7 @@ class FakeCredits:
                 200, json=[line, photo, {**line, "day": "2026-12-05"}]
             )
         if path.endswith("/history"):
+            self.history_asked = dict(request.url.params)
             line = {"action": "photo", "created_at": "2026-12-25T12:00:00"}
             used = {"id": 2, "amount": -1, "allowance": 1, "reason": "use"}
             return httpx.Response(200, json=[{**line, **used}])
@@ -185,6 +186,8 @@ async def test_what_the_company_sees(office, credits, make_office):
     [line] = (await office.admin.get(history)).json()
     assert (line["amount"], line["reason"]) == (-2, "use")
     assert line["created_at"] == "2026-12-25T12:00:00Z"
+    await office.admin.get(history, params={"offset": 30})
+    assert credits.history_asked == {"limit": "30", "offset": "30"}
     other = await make_office()
     assert (await other.admin.get(f"{office.url}/credits")).status_code == 404
 

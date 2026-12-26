@@ -39,7 +39,7 @@ async def companies(search: str, offset: int) -> list[AdminCompany]:
     query = (
         select(Company, people, uses, cost)
         .where(Company.deleted_at.is_(None))
-        .order_by(Company.created_at.desc())
+        .order_by(Company.created_at.desc(), Company.id)
     )
     if search:
         query = query.where(

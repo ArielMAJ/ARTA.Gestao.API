@@ -189,6 +189,7 @@ async def test_tools_see_what_the_person_sees(make_office, nobody):
     everything = await key_of(office.admin, office)
     found = await call(nobody, everything, "search_services")
     assert found["structuredContent"]["count"] == 2
+    assert "next" not in found["structuredContent"]
 
 
 async def test_prices_with_the_agreed_rates(office, nobody):

@@ -52,4 +52,5 @@ class EventOut(Output):
 
 class HistoryPage(Output):
     items: list[EventOut]
-    count: int
+    count: int | None
+    next: str | None = None
