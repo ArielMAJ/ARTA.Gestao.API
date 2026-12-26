@@ -87,7 +87,8 @@ async def test_name_search_and_delete(world, office):
     assert await titles("%") == ["Gastos 100%"]
     empty = await office.staff.put(f"{path}/{chats[0]}", json={"title": " "})
     assert empty.status_code == 422
-    assert (await office.staff.delete(f"{path}/{chats[0]}")).status_code == 204
+    deleted = await office.staff.delete(f"{path}/{chats[0]}")
+    assert deleted.status_code == 204
     assert (await office.staff.get(f"{path}/{chats[0]}")).status_code == 404
     assert await titles() == ["Gastos 100%"]
 
@@ -105,8 +106,10 @@ async def test_of_nobody_else(world, office, make_office):
         (other.admin, office.url),
     ):
         assert (await client.get(url + path)).status_code == 404
-        assert (await client.put(url + path, json={"title": "x"})).status_code == 404
-        assert (await client.delete(url + path)).status_code == 404
+        renamed = await client.put(url + path, json={"title": "x"})
+        assert renamed.status_code == 404
+        deleted = await client.delete(url + path)
+        assert deleted.status_code == 404
         sent = await client.post(f"{url}{path}/messages", data={"text": "oi"})
         assert sent.status_code == 404
     listed = await office.admin.get(f"{office.url}/chats", params={"search": "segredo"})
@@ -193,8 +196,10 @@ async def test_drafts_come_back_with_what_was_done(world, office):
     assert saved.status_code == 201, saved.text
     path = f"{office.url}/captures/{capture}/settled"
     left = {"position": 1, "how": "left"}
-    assert (await office.admin.put(path, json=left)).status_code == 204
-    assert (await office.staff.put(path, json=left)).status_code == 404
+    told = await office.admin.put(path, json=left)
+    assert told.status_code == 204
+    stolen = await office.staff.put(path, json=left)
+    assert stolen.status_code == 404
     wrong = await office.admin.put(path, json={"position": 2, "how": "left"})
     assert wrong.status_code == 404
     kept = await read(office.admin, office, chat)
