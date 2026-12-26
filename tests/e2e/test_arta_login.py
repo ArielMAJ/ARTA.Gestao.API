@@ -154,3 +154,33 @@ async def test_what_can_go_wrong(client_of, world, answer, status, code):
 async def test_what_is_refused_before_asking(client_of, world, given):
     assert (await client_of(None).post("/auth/arta", json=given)).status_code == 422
     assert not world.sent_to_sso
+
+
+@pytest.mark.parametrize("is_sent", [True, False, None])
+async def test_a_new_account_says_if_the_email_went(client_of, world, is_sent):
+    nobody = client_of(None)
+    world.sso["/user/register"] = ok(is_email_sent=is_sent)
+    world.sso["/auth/token"] = ok(**LOGIN)
+    new = {"name": "Ana Souza", "email": "ana@example.com", "password": "uma-Senha-9x"}
+    answer = (await nobody.post("/auth/register", json=new)).json()
+    assert (answer["access_token"], answer["is_email_sent"]) == ("token-new", is_sent)
+    world.sso[OPEN] = ok(missing="account", ticket=TICKET, email="ana@example.com")
+    world.sso[CREATE] = ok(**LOGIN, is_email_sent=is_sent)
+    answer = (await nobody.post("/auth/arta", json=GIVEN)).json()
+    assert (answer["access_token"], answer["is_email_sent"]) == ("token-new", is_sent)
+
+
+@pytest.mark.parametrize(
+    ("type", "code"),
+    [("email_not_sent", "EMAIL_NOT_SENT"), ("x", "SSO_UNAVAILABLE")],
+)
+async def test_an_email_that_fails_isnt_a_problem_of_the_login(
+    client_of, world, type, code
+):
+    world.turn_on("emails")
+    person = world.add(confirmed=False)
+    for path in ("/auth/email-confirmation", "/auth/password-reset"):
+        world.sso[path] = refused(503, type)
+        failed = await client_of(person).post(path, json={"email": person["email"]})
+        assert failed.status_code == 503
+        assert failed.json()["error"]["code"] == code

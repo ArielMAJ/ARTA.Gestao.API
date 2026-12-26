@@ -94,7 +94,9 @@ class World:
         if request.url.path == "/user/languages":
             return httpx.Response(200, json={"languages": {}})
         if found := self.sso.get(request.url.path):
-            body = json.loads(request.content) if request.content else {}
+            # The login is a form, and not JSON
+            is_json = request.headers.get("content-type") == "application/json"
+            body = json.loads(request.content) if is_json else {}
             self.sent_to_sso.append((request.url.path, body, token))
             return found
         person = self.people.get(token)
