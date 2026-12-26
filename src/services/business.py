@@ -48,10 +48,13 @@ from src.schemas.forms import FieldType, read_values
 from src.schemas.history import Action, Module
 from src.services import forms, history, pricing
 from src.services.access import Member
-from src.utils import plate
+from src.utils import cursor, plate
 from src.utils.enums import ServiceStatus, Source
 
 PAGE = 50
+MOST = 100
+SERVICES_ORDER = (Service.date, Service.created_at, Service.id)
+EXPENSES_ORDER = (Expense.date, Expense.created_at, Expense.id)
 HISTORY_MONTHS = 6
 NOTHING = Decimal("0.00")
 MAX_TOTAL = Decimal(100_000_000)
@@ -252,16 +255,31 @@ def _service_filters(
     return filters
 
 
-async def services(member: Member, offset: int = 0, **filters) -> ServicePage:
+async def _page(
+    db: AsyncSession, query: Select, order: tuple, offset: int, after: str, limit: int
+) -> tuple[list, str | None]:
+    """The newest first, and where to go on when there are more."""
+    if after:
+        query = query.where(*cursor.after(order, after))
+    query = query.order_by(*(column.desc() for column in order))
+    rows = list(await db.execute(query.limit(limit + 1).offset(offset)))
+    if len(rows) <= limit:
+        return rows, None
+    last = rows[limit - 1][0]
+    return rows[:limit], cursor.make(*(getattr(last, one.key) for one in order))
+
+
+async def services(
+    member: Member, offset: int = 0, *, after: str = "", limit: int = PAGE, **filters
+) -> ServicePage:
     where = _service_filters(member, **filters)
     async with tenant(member.company_id) as db:
-        rows = await db.execute(
-            _service_rows()
-            .where(*where)
-            .order_by(Service.date.desc(), Service.created_at.desc(), Service.id)
-            .limit(PAGE)
-            .offset(offset)
+        rows, following = await _page(
+            db, _service_rows().where(*where), SERVICES_ORDER, offset, after, limit
         )
+        items = [_service_out(member, row) for row in rows]
+        if after:
+            return ServicePage(items=items, count=None, total=None, next=following)
         count, amount = (
             await db.execute(
                 select(
@@ -276,9 +294,7 @@ async def services(member: Member, offset: int = 0, **filters) -> ServicePage:
             )
         ).one()
         return ServicePage(
-            items=[_service_out(member, row) for row in rows],
-            count=count,
-            total=amount or NOTHING,
+            items=items, count=count, total=amount or NOTHING, next=following
         )
 
 
@@ -668,6 +684,8 @@ async def expenses(
     member: Member,
     offset: int = 0,
     *,
+    after: str = "",
+    limit: int = PAGE,
     start: date | None = None,
     end: date | None = None,
     category: str | None = None,
@@ -695,23 +713,22 @@ async def expenses(
             if (sum_of := _amount(word)) is not None:
                 either.append(Expense.amount == sum_of)
             where.append(or_(*either))
-        rows = await db.execute(
+        found = (
             select(Expense, Person.name)
             .join(Person, Person.id == Expense.created_by)
             .where(*where)
-            .order_by(Expense.date.desc(), Expense.created_at.desc(), Expense.id)
-            .limit(PAGE)
-            .offset(offset)
         )
+        rows, following = await _page(db, found, EXPENSES_ORDER, offset, after, limit)
+        items = [_expense_out(member, *row) for row in rows]
+        if after:
+            return ExpensePage(items=items, count=None, total=None, next=following)
         count, amount = (
             await db.execute(
                 select(func.count(), func.sum(Expense.amount)).where(*where)
             )
         ).one()
         return ExpensePage(
-            items=[_expense_out(member, *row) for row in rows],
-            count=count,
-            total=amount or NOTHING,
+            items=items, count=count, total=amount or NOTHING, next=following
         )
 
 
@@ -1023,10 +1040,10 @@ async def export(
     }
     writer.writerow([*names, *map(_safe_cell, labels.values())])
     yield "\ufeff" + out.getvalue()
-    offset = 0
+    after = ""
     while True:
         get = services if is_service else expenses
-        page = await get(member, offset, start=start, end=end)
+        page = await get(member, after=after, limit=MOST, start=start, end=end)
         out.seek(0)
         out.truncate()
         for item in page.items:
@@ -1035,9 +1052,9 @@ async def export(
             cells = [row[name] for name in names] + [values.get(key) for key in labels]
             writer.writerow(map(_cell, cells))
         yield out.getvalue()
-        offset += PAGE
-        if offset >= page.count:
+        if not page.next:
             return
+        after = page.next
 
 
 async def mark_all(

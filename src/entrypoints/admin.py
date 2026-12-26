@@ -14,6 +14,7 @@ from src.schemas.accounts import (
 from src.schemas.limits import Limits
 from src.services import admin, features, limits
 from src.services.access import Admin, count_change
+from src.utils.pages import Offset
 
 router = APIRouter(prefix="/admin", tags=["Admin"])
 
@@ -32,7 +33,7 @@ async def ai(_: Admin) -> dict:
 async def companies(
     _: Admin,
     search: Annotated[str, Query(max_length=100, pattern=r"^[^\x00]*$")] = "",
-    offset: Annotated[int, Query(ge=0, le=1_000_000)] = 0,
+    offset: Offset = 0,
 ) -> list[AdminCompany]:
     return await admin.companies(search.strip(), offset)
 

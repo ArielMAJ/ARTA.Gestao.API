@@ -16,10 +16,12 @@ from src.database.models import Capture, CaptureReview, Chat, ChatMessage
 from src.exceptions.errors import ApiError, NotFound
 from src.schemas.chats import ChatOut, ChatPage, MessageOut, WholeChat
 from src.services.access import Member
+from src.utils import cursor
 
 REMEMBERED = 20
 """Messages that go back to the model. All of a long one would only cost more"""
 LONGEST = 400
+ORDER = (Chat.updated_at, Chat.id)
 SILENCE = timedelta(seconds=40)
 """Who is writing says so more often than this. After it, nobody is"""
 STOPPED = "ANSWER_STOPPED"
@@ -33,7 +35,9 @@ def _is_alive(message: ChatMessage) -> bool:
     return datetime.now(UTC) - message.updated_at < SILENCE
 
 
-async def search(member: Member, words: str, limit: int, offset: int) -> ChatPage:
+async def search(
+    member: Member, words: str, limit: int, offset: int = 0, after: str = ""
+) -> ChatPage:
     where = [*_mine(member)]
     if words:
         said = select(ChatMessage.chat_id).where(
@@ -53,13 +57,19 @@ async def search(member: Member, words: str, limit: int, offset: int) -> ChatPag
         .exists()
     )
     async with tenant(member.company_id) as db:
-        count = await db.scalar(select(func.count()).select_from(Chat).where(*where))
-        rows = await db.execute(
-            select(Chat, writing)
-            .where(*where)
-            .order_by(Chat.updated_at.desc(), Chat.id)
-            .limit(limit)
-            .offset(offset)
+        count = (
+            None
+            if after
+            else await db.scalar(select(func.count()).select_from(Chat).where(*where))
+        )
+        rows = list(
+            await db.execute(
+                select(Chat, writing)
+                .where(*where, *(cursor.after(ORDER, after) if after else []))
+                .order_by(*(column.desc() for column in ORDER))
+                .limit(limit + 1)
+                .offset(offset)
+            )
         )
         items = [
             ChatOut(
@@ -68,9 +78,11 @@ async def search(member: Member, words: str, limit: int, offset: int) -> ChatPag
                 updated_at=chat.updated_at,
                 is_writing=is_writing,
             )
-            for chat, is_writing in rows
+            for chat, is_writing in rows[:limit]
         ]
-    return ChatPage(items=items, count=count or 0)
+    has_more = len(rows) > limit
+    following = cursor.make(items[-1].updated_at, items[-1].id) if has_more else None
+    return ChatPage(items=items, count=count, next=following)
 
 
 async def read(member: Member, chat_id: UUID) -> WholeChat:

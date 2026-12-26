@@ -129,7 +129,7 @@ async def test_of_nobody_else(world, office, make_office):
         sent = await client.post(f"{url}{path}/messages", data={"text": "oi"})
         assert sent.status_code == 404
     listed = await office.admin.get(f"{office.url}/chats", params={"search": "segredo"})
-    assert listed.json() == {"items": [], "count": 0}
+    assert listed.json() == {"items": [], "count": 0, "next": None}
     # Who leaves the company takes them
     staff = office.people["staff"]["id"]
     left = await office.admin.delete(f"{office.url}/team/{staff}")
