@@ -2,23 +2,28 @@ from datetime import date
 from typing import Annotated, Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, File, Form, UploadFile
+from fastapi import APIRouter, Depends, File, Form, Query, UploadFile
 from pydantic import Field, TypeAdapter, ValidationError
+from starlette.responses import StreamingResponse
 
 from src.ai import assistant, capture, refine, sound
+from src.ai import talk as talking
 from src.ai.listen import adjust, listen
 from src.ai.models import File as MediaFile
 from src.ai.pages import ABOUT
 from src.database.models import Capture
 from src.exceptions.errors import ApiError, NotFound
 from src.mcp_server import oauth
+from src.schemas.chats import ChatPage, SettledIn, TitleIn, WholeChat
 from src.schemas.fields import Input, Output, text
-from src.services import features, limits
+from src.services import chats, features, limits
 from src.services.access import CurrentMember, CurrentUser, Member, count_change
 
 router = APIRouter(tags=["AI"])
 changes = [Depends(count_change)]
 
+Said = text(capture.MAX_TEXT, 1)
+Words = text(100)
 Files = Annotated[list[UploadFile], File(max_length=4)]
 
 
@@ -124,6 +129,62 @@ async def talk(
     conversation = [assistant.Turn(role=t.role, text=t.text) for t in known]
     media = await _read_files(files)
     return await assistant.talk(member, conversation, media, _today(today))
+
+
+@router.put(
+    "/companies/{company_id}/captures/{capture_id}/settled",
+    status_code=204,
+    dependencies=changes,
+)
+async def settle(member: CurrentMember, capture_id: UUID, done: SettledIn) -> None:
+    await chats.settle(member, capture_id, done.position, done.how)
+
+
+# Conversations with the assistant
+
+
+@router.get("/companies/{company_id}/chats")
+async def list_chats(
+    member: CurrentMember,
+    search: Annotated[Words, Query()] = "",
+    limit: Annotated[int, Query(ge=1, le=100)] = 30,
+    offset: Annotated[int, Query(ge=0, le=100_000)] = 0,
+) -> ChatPage:
+    return await chats.search(member, search, limit, offset)
+
+
+@router.get("/companies/{company_id}/chats/{chat_id}")
+async def read_chat(member: CurrentMember, chat_id: UUID) -> WholeChat:
+    return await chats.read(member, chat_id)
+
+
+@router.put(
+    "/companies/{company_id}/chats/{chat_id}", status_code=204, dependencies=changes
+)
+async def rename_chat(member: CurrentMember, chat_id: UUID, new: TitleIn) -> None:
+    await chats.rename(member, chat_id, new.title)
+
+
+@router.delete(
+    "/companies/{company_id}/chats/{chat_id}", status_code=204, dependencies=changes
+)
+async def delete_chat(member: CurrentMember, chat_id: UUID) -> None:
+    await chats.remove(member, chat_id)
+
+
+@router.post("/companies/{company_id}/chats/{chat_id}/messages", dependencies=changes)
+async def say(
+    member: CurrentMember,
+    chat_id: UUID,
+    text: Annotated[Said, Form()],
+    files: Files = [],  # noqa: B006
+    today: Annotated[date | None, Form()] = None,
+) -> StreamingResponse:
+    """The answer comes while it is written, one event for each piece. The app chooses
+    the id of a new conversation, to ask for it later if it was closed meanwhile."""
+    await features.require(member.email, features.ASSISTANT)
+    media = await _read_files(files)
+    return await talking.answer(member, chat_id, text, media, _today(today))
 
 
 # Apps connected by MCP

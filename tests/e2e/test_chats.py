@@ -1,0 +1,226 @@
+"""Conversations that are kept: written while someone looks, and finished without them."""
+
+import asyncio
+import json
+from uuid import UUID, uuid4
+
+import pytest
+from sqlalchemy import text
+
+from src.ai import talk
+from src.ai.writer import Writer
+from src.database.engine import engine
+
+SERVICE = {
+    "form": "guincho",
+    "date": "2026-12-13",
+    "values": [{"field": "km", "value": "60"}, {"field": "exit_fee", "value": "180"}],
+    "notes": "Teste",
+}
+
+
+@pytest.fixture(autouse=True)
+def on(world):
+    world.turn_on("ai-assistant")
+
+
+async def say(client, office, chat, words, **more):
+    answer = await client.post(
+        f"{office.url}/chats/{chat}/messages", data={"text": words}, **more
+    )
+    if answer.status_code != 200:
+        return answer
+    lines = answer.text.split("\n\n")
+    return [json.loads(line[6:]) for line in lines if line.startswith("data: ")]
+
+
+async def read(client, office, chat):
+    return (await client.get(f"{office.url}/chats/{chat}")).json()
+
+
+async def test_written_little_by_little_and_kept(world, office):
+    chat = str(uuid4())
+    world.will_say("Vou olhar.", calls=[("search_services", {"search": ""})])
+    world.will_say("Foi 1 serviço este mês.")
+    world.will_say('"Serviços do mês."')
+    events = await say(office.admin, office, chat, "quantos serviços?")
+    kinds = [event["type"] for event in events]
+    assert kinds.index("tool") < kinds.index("clear") < kinds.index("done")
+    after = events[kinds.index("clear") :]
+    said = "".join(e["text"] for e in after if e["type"] == "text")
+    assert said == "Foi 1 serviço este mês."
+    assert events[-1] == {"type": "title", "title": "Serviços do mês"}
+
+    kept = await read(office.admin, office, chat)
+    assert kept["title"] == "Serviços do mês"
+    mine, answer = kept["messages"]
+    assert (mine["role"], mine["text"]) == ("user", "quantos serviços?")
+    assert (answer["state"], answer["text"]) == ("done", said)
+    assert answer["used"] == ["search_services"]
+
+    # It remembers, and only names it once
+    world.will_say("Em novembro foram 2.")
+    await say(office.admin, office, chat, "e em novembro?")
+    sent = [m["content"] for m in world.asked[-1]["messages"][1:]]
+    assert sent == ["quantos serviços?", said, "e em novembro?"]
+    [one] = (await office.admin.get(f"{office.url}/chats")).json()["items"]
+    assert one["id"] == chat and not one["is_writing"]
+
+
+async def test_name_search_and_delete(world, office):
+    chats = [str(uuid4()) for _ in range(2)]
+    for chat, words in zip(chats, ("Guinchos de Feira", "Gastos 100%"), strict=True):
+        world.will_say("Pronto.")
+        world.answers += [503, 503]
+        await say(office.staff, office, chat, words)
+    path = f"{office.url}/chats"
+
+    async def titles(search=""):
+        found = await office.staff.get(path, params={"search": search})
+        return [one["title"] for one in found.json()["items"]]
+
+    # Without a better name, its first words. The newest comes first
+    assert await titles() == ["Gastos 100%", "Guinchos de Feira"]
+    renamed = await office.staff.put(f"{path}/{chats[0]}", json={"title": "Reboques"})
+    assert renamed.status_code == 204
+    assert await titles("feira") == ["Reboques"]
+    assert await titles("%") == ["Gastos 100%"]
+    empty = await office.staff.put(f"{path}/{chats[0]}", json={"title": " "})
+    assert empty.status_code == 422
+    assert (await office.staff.delete(f"{path}/{chats[0]}")).status_code == 204
+    assert (await office.staff.get(f"{path}/{chats[0]}")).status_code == 404
+    assert await titles() == ["Gastos 100%"]
+
+
+async def test_of_nobody_else(world, office, make_office):
+    chat = str(uuid4())
+    world.will_say("Pronto.")
+    world.will_say("Nome")
+    await say(office.staff, office, chat, "segredo")
+    other = await make_office()
+    path = f"/chats/{chat}"
+    for client, url in (
+        (office.admin, office.url),
+        (other.admin, other.url),
+        (other.admin, office.url),
+    ):
+        assert (await client.get(url + path)).status_code == 404
+        assert (await client.put(url + path, json={"title": "x"})).status_code == 404
+        assert (await client.delete(url + path)).status_code == 404
+        sent = await client.post(f"{url}{path}/messages", data={"text": "oi"})
+        assert sent.status_code == 404
+    listed = await office.admin.get(f"{office.url}/chats", params={"search": "segredo"})
+    assert listed.json() == {"items": [], "count": 0}
+    # Who leaves the company takes them
+    staff = office.people["staff"]["id"]
+    left = await office.admin.delete(f"{office.url}/team/{staff}")
+    assert left.status_code == 204
+    async with engine.begin() as db:
+        found = await db.execute(
+            text("SELECT id FROM chats WHERE id = :id"), {"id": UUID(chat)}
+        )
+    assert not found.all()
+
+
+async def test_what_failed_can_be_asked_again(world, office):
+    chat = str(uuid4())
+    world.answers += [503, 503]
+    [failed] = await say(office.admin, office, chat, "oi")
+    assert (failed["type"], failed["code"]) == ("failed", "AI_UNAVAILABLE")
+    _, answer = (await read(office.admin, office, chat))["messages"]
+    assert (answer["state"], answer["problem"]) == ("failed", "AI_UNAVAILABLE")
+    world.will_say("Olá.")
+    world.will_say("Saudação")
+    await say(office.admin, office, chat, "oi de novo")
+    kept = await read(office.admin, office, chat)
+    assert [m["text"] for m in kept["messages"]] == ["oi de novo", "Olá."]
+    assert kept["title"] in ("oi", "Saudação")
+
+
+async def test_the_other_model_begins_again(world, office):
+    chat = str(uuid4())
+    whole = {"choices": [{"delta": {"content": "Metade"}}]}
+    world.pieces = f"data: {json.dumps(whole)}\n\n".encode()
+    world.answers.append(200)
+    world.will_say("Inteira.")
+    world.will_say("Nome")
+    events = await say(office.admin, office, chat, "oi")
+    assert [e["type"] for e in events[:2]] == ["text", "clear"]
+    assert events[-2]["message"]["text"] == "Inteira."
+
+
+async def test_one_at_a_time_until_it_is_silent(world, office):
+    chat = str(uuid4())
+    world.will_say("Um.")
+    world.will_say("Nome")
+    await say(office.admin, office, chat, "oi")
+    write = "UPDATE chat_messages SET state = 'writing', updated_at = now() - "
+    where = " WHERE role = 'model' AND chat_id = :id"
+    async with engine.begin() as db:
+        await db.execute(text(write + "interval '0'" + where), {"id": UUID(chat)})
+    assert (await read(office.admin, office, chat))["is_writing"]
+    busy = await say(office.admin, office, chat, "oi?")
+    assert (busy.status_code, busy.json()["error"]["code"]) == (409, "STILL_ANSWERING")
+    async with engine.begin() as db:
+        await db.execute(text(write + "interval '1 hour'" + where), {"id": UUID(chat)})
+    kept = await read(office.admin, office, chat)
+    assert (kept["is_writing"], kept["messages"][1]["problem"]) == (
+        False,
+        "ANSWER_STOPPED",
+    )
+    world.will_say("Dois.")
+    world.will_say("Nome")
+    await say(office.admin, office, chat, "oi!")
+    kept = await read(office.admin, office, chat)
+    assert [m["text"] for m in kept["messages"]] == ["oi!", "Dois."]
+
+
+async def test_drafts_come_back_with_what_was_done(world, office):
+    chat = str(uuid4())
+    world.will_say("", calls=[("create_service", SERVICE), ("create_service", SERVICE)])
+    world.will_say("Pronto para conferir.")
+    world.will_say("Serviço novo")
+    events = await say(office.admin, office, chat, "anota dois")
+    message = next(e for e in events if e["type"] == "done")["message"]
+    capture = message["capture_id"]
+    assert len(message["drafts"]) == 2 and message["settled"] == {}
+    # Saved, but the app closed before saying it
+    fields = message["drafts"][0]["fields"]
+    saved = await office.admin.post(
+        f"{office.url}/services",
+        json={**fields, "capture": {"id": capture, "position": 0}},
+    )
+    assert saved.status_code == 201, saved.text
+    path = f"{office.url}/captures/{capture}/settled"
+    left = {"position": 1, "how": "left"}
+    assert (await office.admin.put(path, json=left)).status_code == 204
+    assert (await office.staff.put(path, json=left)).status_code == 404
+    wrong = await office.admin.put(path, json={"position": 2, "how": "left"})
+    assert wrong.status_code == 404
+    kept = await read(office.admin, office, chat)
+    assert kept["messages"][1]["settled"] == {"0": "saved", "1": "left"}
+
+
+async def test_goes_on_without_anyone_looking():
+    writer, ended = Writer(), []
+
+    async def work():
+        writer.hear("a")
+        await asyncio.sleep(0.05)
+        ended.append(True)
+        writer.close()
+
+    async def receive():
+        await asyncio.sleep(0.01)
+        return {"type": "http.disconnect"}
+
+    async def send(message):
+        if message["type"] == "http.response.body":
+            raise OSError
+
+    for version in ("2.0", "2.4"):
+        ended.clear()
+        live = talk.Live(writer, asyncio.create_task(work()))
+        scope = {"type": "http", "asgi": {"spec_version": version}}
+        await live(scope, receive, send)
+        assert ended == [True]

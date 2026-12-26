@@ -15,6 +15,7 @@ from pydantic import BaseModel
 from src.ai import calls, capture, prompts, proposals
 from src.ai.models import File, Message, Tool, ToolCall
 from src.ai.reading import PREFIX, to_record
+from src.ai.writer import Writer
 from src.exceptions.errors import ApiError
 from src.mcp_server.server import server
 from src.mcp_server.tools import DRAFTED, acting_as, is_for
@@ -109,6 +110,7 @@ async def work(
     turns: list[Turn],
     files: list[File],
     today: date,
+    writer: Writer | None = None,
 ) -> tuple[str, list[str], list[capture.Draft]]:
     """What it says, the tools that it used, and what it prepared. Saves nothing."""
     system = prompts.assist_prompt(
@@ -123,14 +125,23 @@ async def work(
     text = ""
     for round_number in range(MAX_ROUNDS):
         is_last = round_number == MAX_ROUNDS - 1
+        if writer:
+            writer.new_round()
         reply = await calls.generate(
-            member, "assistant", system, messages, tools=None if is_last else tools
+            member,
+            "assistant",
+            system,
+            messages,
+            tools=None if is_last else tools,
+            hear=writer.hear if writer else None,
         )
         text = reply.text or text
         if not reply.calls:
             break
         messages.append(Message("model", reply.text, calls=reply.calls))
         for call in reply.calls:
+            if writer:
+                writer.use(call.name)
             if call.name not in offered:
                 result = "Error: there is no tool with this name."
             elif call.name == SHOW.name:
