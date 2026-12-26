@@ -8,6 +8,7 @@ from pydantic import Field, TypeAdapter, ValidationError
 from src.ai import assistant, capture, refine, sound
 from src.ai.listen import adjust, listen
 from src.ai.models import File as MediaFile
+from src.ai.pages import ABOUT
 from src.database.models import Capture
 from src.exceptions.errors import ApiError, NotFound
 from src.mcp_server import oauth
@@ -62,11 +63,6 @@ def _today(day: date | None) -> date:
     return day if day and abs((day - today).days) <= 1 else today
 
 
-_HEX = "[0-9a-f]"
-ABOUT = rf"^(services|expenses)/{_HEX}{{8}}(-{_HEX}{{4}}){{3}}-{_HEX}{{12}}$"
-"""The address of what is open"""
-
-
 @router.post("/companies/{company_id}/captures", dependencies=changes)
 async def read(
     member: CurrentMember,
@@ -75,17 +71,12 @@ async def read(
     today: Annotated[date | None, Form()] = None,
     capture_id: Annotated[UUID | None, Form()] = None,
     draft: Annotated[str | None, Form(max_length=refine.MAX_DRAFT)] = None,
-    about: Annotated[
-        str | None,
-        Form(
-            pattern=r"^(services|expenses)/[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$"
-        ),
-    ] = None,
+    about: Annotated[str | None, Form(pattern=ABOUT)] = None,
 ) -> CaptureOut:
     """Reads photos, an audio or a text, and answers with drafts to confirm. With an id
     chosen by the app, it can ask for them later, if it was closed meanwhile. With
-    `about`, it is what to change in one service or expense, and with `draft` in one
-    that waits for a yes."""
+    `about`, it is asked in the page that is open, and with `draft` it is about what
+    waits for a yes or is still being filled in."""
     await features.require(member.email, features.CAPTURE)
     if capture_id and (known := await capture.find(member, capture_id)):
         return _capture_out(known)
