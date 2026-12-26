@@ -120,7 +120,7 @@ def add_tools(mcp: MCPServer) -> None:
             first = date.fromisoformat(f"{month}-01")
             return (await business.overview(member, first)).model_dump(mode="json")
 
-    @mcp.tool(title="Procurar serviços", annotations=LOOKS)
+    @mcp.tool(title="Consultar serviços", annotations=LOOKS)
     async def search_services(
         search: Annotated[str, Field(max_length=100)] = "",
         start: Day | None = None,
@@ -144,7 +144,7 @@ def add_tools(mcp: MCPServer) -> None:
             )
             return page.model_dump(mode="json")
 
-    @mcp.tool(title="Formulários da empresa", annotations=LOOKS)
+    @mcp.tool(title="Tipos de serviço da empresa", annotations=LOOKS)
     async def describe_company() -> dict[str, Any]:
         """What this company writes about each type of service: the fields of each form,
         how its price is made, the categories of expenses, and what the words it uses
@@ -172,7 +172,7 @@ def add_tools(mcp: MCPServer) -> None:
                 ],
             }
 
-    @mcp.tool(title="Quem paga e quanto", annotations=LOOKS)
+    @mcp.tool(title="Pagadores e preços", annotations=LOOKS)
     async def list_partners() -> list[dict[str, Any]]:
         """Who pays for services, and the prices agreed with each one, by form."""
         async with _member() as (member, _):
@@ -208,7 +208,7 @@ def add_tools(mcp: MCPServer) -> None:
             bill = PriceOut.model_validate(await business.quote(member, new))
             return bill.model_dump(mode="json", exclude_none=True)
 
-    @mcp.tool(title="Anotar serviço", annotations=ADDS)
+    @mcp.tool(title="Registrar serviço", annotations=ADDS)
     async def create_service(
         form: Form,
         date: Day,
@@ -243,7 +243,7 @@ def add_tools(mcp: MCPServer) -> None:
                 "link": _link("services", saved.id),
             }
 
-    @mcp.tool(title="Mudar situação do serviço", annotations=CHANGES)
+    @mcp.tool(title="Alterar situação do serviço", annotations=CHANGES)
     async def change_service(service_id: UUID, status: ServiceStatus) -> dict[str, Any]:
         """Changes the status of a service, such as from `done` to `billed` when it was
         sent to who pays, or to `paid`."""
@@ -251,7 +251,7 @@ def add_tools(mcp: MCPServer) -> None:
             saved = await business.change_status(member, service_id, status, source)
             return saved.model_dump(mode="json")
 
-    @mcp.tool(title="Procurar despesas", annotations=LOOKS)
+    @mcp.tool(title="Consultar despesas", annotations=LOOKS)
     async def search_expenses(
         search: Annotated[str, Field(max_length=100)] = "",
         start: Day | None = None,
@@ -273,7 +273,7 @@ def add_tools(mcp: MCPServer) -> None:
             )
             return page.model_dump(mode="json")
 
-    @mcp.tool(title="Anotar despesa", annotations=ADDS)
+    @mcp.tool(title="Registrar despesa", annotations=ADDS)
     async def create_expense(
         date: Day,
         amount: float,

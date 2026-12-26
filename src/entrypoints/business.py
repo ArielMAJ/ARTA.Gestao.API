@@ -210,6 +210,11 @@ async def create_expense(member: CurrentMember, new: ExpenseIn) -> ExpenseOut:
     return await business.save_expense(member, new)
 
 
+@router.get("/expenses/{expense_id}")
+async def expense(member: CurrentMember, expense_id: UUID) -> ExpenseOut:
+    return await business.expense(member, expense_id)
+
+
 @router.put("/expenses/{expense_id}", dependencies=changes)
 async def change_expense(
     member: CurrentMember, expense_id: UUID, new: ExpenseIn

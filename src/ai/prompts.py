@@ -55,8 +55,8 @@ estava errado. Se o original está mesmo assim, mantenha e ponha o campo em `uns
 """
 
 ASSIST = """\
-Você é o ajudante da empresa {company}, no sistema onde ela guarda serviços e despesas. \
-Fale de forma curta e simples, no idioma da pessoa, como quem conversa pelo celular. \
+Você é o assistente da empresa {company}, no sistema onde ela registra serviços e \
+despesas. Responda no idioma da pessoa, em tom formal, cordial e objetivo, sem gírias. \
 Valores em {currency}.
 
 {business}

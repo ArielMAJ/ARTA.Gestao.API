@@ -14,8 +14,13 @@ def _field(key: str, label: str, type: str = "text", **more) -> dict:
 
 
 _WHO = [
-    _field("protocol", "Protocolo", in_list=True, help="Número da assistência"),
-    _field("authorization", "ME", help="Número da autorização de cada serviço"),
+    _field(
+        "protocol",
+        "Protocolo",
+        in_list=True,
+        help="Número do atendimento informado pela assistência",
+    ),
+    _field("authorization", "ME", help="Número da autorização do serviço"),
     _field("customer_name", "Cliente", in_list=True),
     _field("customer_phone", "Contato", "phone"),
 ]
@@ -27,8 +32,20 @@ _VEHICLE = [
 _TRIP = [
     _field("origin", "Origem", "place", in_list=True),
     _field("destination", "Destino", "place", in_list=True),
-    _field("km", "Km rodado", "number", unit="km", help="Sem o de terra"),
-    _field("dirt_km", "Km de terra", "number", unit="km", help="Estrada de chão"),
+    _field(
+        "km",
+        "Km rodado",
+        "number",
+        unit="km",
+        help="Quilometragem em estrada pavimentada",
+    ),
+    _field(
+        "dirt_km",
+        "Km de terra",
+        "number",
+        unit="km",
+        help="Quilometragem em estrada não pavimentada",
+    ),
 ]
 _PRICES = [
     _field("exit_fee", "Valor da saída", "money", from_partner=True),
@@ -45,10 +62,20 @@ _PRICES = [
 ]
 _HOURS = [
     _field(
-        "worked_hours", "Horas trabalhadas", "number", unit="h", help="HT no caderno"
+        "worked_hours",
+        "Horas trabalhadas",
+        "number",
+        unit="h",
+        help="Horas de trabalho no local. Sigla: HT",
     ),
     _field("worked_hour_rate", "Valor da hora trabalhada", "money", from_partner=True),
-    _field("idle_hours", "Horas paradas", "number", unit="h", help="HP no caderno"),
+    _field(
+        "idle_hours",
+        "Horas paradas",
+        "number",
+        unit="h",
+        help="Horas de espera. Sigla: HP",
+    ),
     _field("idle_hour_rate", "Valor da hora parada", "money", from_partner=True),
 ]
 _EXIT_AND_KM = [
@@ -161,7 +188,7 @@ TEMPLATES = {
                     _field(
                         "what",
                         "O que foi feito",
-                        help="Patins, resgate, bateria, pneu, pane seca",
+                        help="Natureza do atendimento, como patins, resgate, bateria, pneu ou pane seca",
                     ),
                     *_TRIP,
                     *_PRICES,

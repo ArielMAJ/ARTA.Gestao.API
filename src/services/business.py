@@ -620,6 +620,15 @@ async def expenses(
         )
 
 
+async def expense(member: Member, expense_id: UUID) -> ExpenseOut:
+    async with tenant(member.company_id) as db:
+        found = await _find(
+            db, Expense, Expense.id == expense_id, visible_expenses(member)
+        )
+        name = await db.scalar(select(Person.name).where(Person.id == found.created_by))
+        return _expense_out(member, found, name or "")
+
+
 async def save_expense(
     member: Member,
     new: ExpenseIn,
