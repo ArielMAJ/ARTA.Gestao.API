@@ -51,6 +51,8 @@ class NewPasswordIn(TokenIn):
 class TokenOut(Output):
     access_token: str
     expires_at: datetime
+    is_email_sent: bool | None = None
+    """Of a new account: false when the link to confirm it couldn't be sent"""
 
 
 Provider = Literal["google", "apple", "arta"]
@@ -92,6 +94,7 @@ class ArtaAnswer(Output):
     missing: str | None = None
     ticket: str | None = None
     email: str | None = None
+    is_email_sent: bool | None = None
 
 
 class ConnectedLogins(Output):
