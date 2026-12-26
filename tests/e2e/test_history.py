@@ -69,9 +69,11 @@ async def test_what_is_deleted_comes_back(office):
         ("expenses", expense, "expenses"),
     ):
         path = f"{office.url}/{kind}/{one['id']}"
-        assert (await office.admin.delete(path)).status_code == 204
+        gone = await office.admin.delete(path)
+        assert gone.status_code == 204
         assert (await office.admin.get(f"{office.url}/{kind}")).json()["count"] == 0
-        assert (await office.admin.delete(path)).status_code == 404
+        again = await office.admin.delete(path)
+        assert again.status_code == 404
         month = await office.admin.get(f"{office.url}/overview?month=2026-12")
         assert month.json()[total] == "0.00"
 
