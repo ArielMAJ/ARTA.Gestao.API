@@ -82,6 +82,11 @@ An audio can have everything at once. What happened is read directly, and what i
 (`request`) goes to the assistant, which looks for it. Each one can only propose what its person can do, and this is
 checked again when it is saved.
 
+**In a conversation it is the same** (`listen.answer`): a message with a photo or an audio is read with the instructions
+of a notebook, and only a question, or what is about something that exists, goes on to the assistant. What was said in an
+audio becomes the message. The files aren't kept, but the model gets back the drafts that it prepared and what the person
+did with each one, so that they can be corrected in words.
+
 ```mermaid
 sequenceDiagram
     participant G as Claude, Gemini CLI, ...

@@ -245,3 +245,87 @@ async def test_goes_on_without_anyone_looking():
         scope = {"type": "http", "asgi": {"spec_version": version}}
         await live(scope, receive, send)
         assert ended == [True]
+
+
+JPEG = ("files", ("page.jpg", b"\xff\xd8\xff\xe0" + b"0" * 100, "image/jpeg"))
+READ = {
+    "kind": "service",
+    "date": "2026-12-13",
+    "form": "Guincho",
+    "f_km": 60,
+    "f_exit_fee": 180,
+}
+
+
+def done(events):
+    return next(event for event in events if event["type"] == "done")
+
+
+async def test_a_photo_is_read_as_outside_of_a_conversation(world, office):
+    chat = str(uuid4())
+    world.will_say({"records": [READ]})
+    world.will_say("Guincho de dezembro")
+    events = await say(office.admin, office, chat, "", files=[JPEG])
+    message = done(events)["message"]
+    assert (message["text"], done(events)["said"]) == ("", "")
+    [draft] = message["drafts"]
+    assert draft["fields"]["values"]["km"] == "60"
+    # With the instructions of a notebook, and once
+    read, name = world.asked
+    assert "caderno" in read["messages"][0]["content"] and not read.get("tools")
+    assert "km" in name["messages"][-1]["content"]
+    assert events[-1] == {"type": "title", "title": "Guincho de dezembro"}
+
+    # And it can be corrected in words, as the model knows what waits
+    world.will_say("Quantos km?")
+    await say(office.admin, office, chat, "não foram 60 km")
+    before = [one["content"] for one in world.asked[-1]["messages"][1:]]
+    assert before[0] == "(1 arquivo enviado)"
+    assert "espera a confirmação" in before[1] and '"km": "60"' in before[1]
+    path = f"{office.url}/captures/{message['capture_id']}/settled"
+    await office.admin.put(path, json={"position": 0, "how": "left"})
+    world.will_say("Certo.")
+    await say(office.admin, office, chat, "deixa")
+    assert "descartado pela pessoa" in world.asked[-1]["messages"][2]["content"]
+
+
+async def test_what_was_said_in_an_audio_stays(world, office):
+    chat = str(uuid4())
+    question = {"kind": "request", "description": "quanto ganhei este mês"}
+    world.will_say({"heard": "Quanto ganhei este mês?", "records": [question]})
+    world.will_say("Foram R$ 180,00.")
+    world.will_say("Ganhos do mês")
+    events = await say(office.admin, office, chat, "", files=[JPEG])
+    assert done(events)["said"] == "Quanto ganhei este mês?"
+    mine, answer = (await read(office.admin, office, chat))["messages"]
+    assert (mine["text"], mine["files"]) == ("Quanto ganhei este mês?", 1)
+    assert answer["text"] == "Foram R$ 180,00."
+
+    # What is new and what is asked, in the same one
+    world.will_say({"heard": "Fiz um guincho. Quem deve?", "records": [READ, question]})
+    world.will_say("Ninguém.")
+    message = done(await say(office.admin, office, chat, "", files=[JPEG]))["message"]
+    assert (message["text"], len(message["drafts"])) == ("Ninguém.", 1)
+    assert "continua uma conversa" in str(world.asked[-2]["messages"][-1])
+
+    # What was read isn't lost when the rest fails
+    world.will_say({"heard": "Fiz um guincho. Quem deve?", "records": [READ, question]})
+    world.answers += [503, 503]
+    message = done(await say(office.admin, office, chat, "", files=[JPEG]))["message"]
+    assert [one["kind"] for one in message["drafts"]] == ["reply", "service"]
+
+
+async def test_a_photo_without_records_goes_to_the_assistant(world, office):
+    for unreadable in (False, True):
+        for _ in range(1 + unreadable):
+            world.will_say("???" if unreadable else {"records": []})
+        world.will_say("É a foto de um carro.")
+        world.will_say("Foto")
+        events = await say(office.admin, office, str(uuid4()), "o que é?", files=[JPEG])
+        assert done(events)["message"]["text"] == "É a foto de um carro."
+        assert "image_url" in str(world.asked[-2]["messages"][-1])
+
+
+async def test_nothing_to_say(world, office):
+    empty = await say(office.admin, office, str(uuid4()), " ")
+    assert empty.status_code == 422

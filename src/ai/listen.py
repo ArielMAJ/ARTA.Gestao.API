@@ -4,14 +4,16 @@ at once. What is about something that exists already, or is a question, goes to 
 assistant, which can look for it.
 """
 
+from dataclasses import dataclass, field
 from datetime import date
 from uuid import UUID
 
-from src.ai import calls, capture
+from src.ai import calls, capture, prompts
 from src.ai.assistant import Turn, work
 from src.ai.models import File, Reply
-from src.ai.office import Draft, Office
+from src.ai.office import Draft, Office, Read
 from src.ai.pages import what_is_open
+from src.ai.writer import Writer
 from src.database.models import Capture
 from src.exceptions.errors import ApiError
 from src.services import credits
@@ -66,6 +68,64 @@ async def adjust(
             raise ApiError(code="NOTHING_FOUND", status=422)
         kind = files[0].mime.split("/")[0] if files else "text"
         return await capture.keep(member, kind, drafts, "", capture_id)
+
+
+@dataclass
+class Answered:
+    """What comes out of one message of a conversation."""
+
+    text: str = ""
+    used: list[str] = field(default_factory=list)
+    drafts: list[Draft] = field(default_factory=list)
+    heard: str = ""
+
+
+async def answer(
+    member: Member,
+    office: Office,
+    turns: list[Turn],
+    files: list[File],
+    today: date,
+    writer: Writer,
+) -> Answered:
+    """In a conversation. A photo or an audio is read in the same way as outside of one.
+    Only what is about something that exists, or a question, goes to the assistant."""
+
+    async def ask(*args, **options) -> Reply:
+        return await calls.generate(member, "capture", *args, **options)
+
+    if not files:
+        return Answered(*await work(member, office, turns, files, today, writer))
+    said = turns[-1].text
+    note = f"{said}\n\n{prompts.CONTINUES}".strip() if len(turns) > 1 else said
+    try:
+        found = await capture.read(ask, note, files, office, today)
+    except ApiError as error:
+        if error.code != "UNREADABLE":
+            raise
+        found = Read([])
+    drafts = [one for one in found.drafts if one.fields and one.kind != "request"]
+    asked = [one.fields["text"] for one in found.drafts if one.kind == "request"]
+    asked = list(filter(None, asked))
+    if drafts and not asked:
+        return Answered(drafts=drafts, heard=found.heard)
+    # Its own words, when there is nothing else in them
+    words = "\n".join(asked if drafts else filter(None, (said, found.heard)))
+    last = Turn(role="user", text=words or ONLY_FILES)
+    try:
+        text, used, more = await work(
+            member, office, [*turns[:-1], last], [] if drafts else files, today, writer
+        )
+    except ApiError:
+        if not drafts:
+            raise
+        # What was read is still useful, and this one can be asked again
+        undone = Draft("reply", {"text": words}, problems=["NOT_DONE"])
+        return Answered(drafts=[undone, *drafts], heard=found.heard)
+    return Answered(text, used, [*drafts, *more], found.heard)
+
+
+ONLY_FILES = "Veja o que está no arquivo anexado."
 
 
 async def _look_into(

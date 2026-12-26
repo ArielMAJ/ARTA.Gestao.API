@@ -108,7 +108,8 @@ sequenceDiagram
   answers longer than what a request can last.
 - Who writes says it is alive at least every few seconds. After 40 seconds of silence the answer counts as stopped, and
   can be asked again. One that failed costs nothing.
-- The model gets the messages, and not the results of old tools: they may have changed, so it looks again.
+- The model gets the messages and the drafts that it prepared, and not the results of old tools: they may have changed,
+  so it looks again.
 - What it wants to save is always a draft that waits for a yes, and `captures.settled` remembers what was done with each
   one, so that opening an old conversation doesn't offer it twice.
 
