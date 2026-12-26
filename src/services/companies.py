@@ -21,7 +21,7 @@ from src.schemas.accounts import (
     TeamOut,
 )
 from src.schemas.history import Action, Module
-from src.services import features, forms, history, notifications, sso
+from src.services import features, forms, history, limits, notifications, sso
 from src.services.access import Member, User
 from src.utils.enums import Role
 from src.utils.rate_limits import consume
@@ -74,6 +74,7 @@ async def about(user: User) -> Me:
         companies=companies,
         invitations=invitations,
         deleted_companies=deleted,
+        limits=await limits.current(),
     )
 
 

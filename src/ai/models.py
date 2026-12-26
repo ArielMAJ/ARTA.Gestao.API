@@ -25,6 +25,8 @@ oidc_token: ContextVar[str] = ContextVar("oidc_token", default="")
 class File:
     mime: str
     data: bytes = field(repr=False)
+    seconds: float | None = None
+    """Of an audio"""
 
 
 @dataclass(frozen=True)

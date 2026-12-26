@@ -5,14 +5,14 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, File, Form, UploadFile
 from pydantic import Field, TypeAdapter, ValidationError
 
-from src.ai import assistant, capture
+from src.ai import assistant, capture, refine, sound
 from src.ai.listen import adjust, listen
 from src.ai.models import File as MediaFile
 from src.database.models import Capture
 from src.exceptions.errors import ApiError, NotFound
 from src.mcp_server import oauth
 from src.schemas.fields import Input, Output, text
-from src.services import features
+from src.services import features, limits
 from src.services.access import CurrentMember, CurrentUser, Member, count_change
 
 router = APIRouter(tags=["AI"])
@@ -46,7 +46,14 @@ async def _read_files(files: list[UploadFile]) -> list[MediaFile]:
     found = [await file.read(capture.MAX_BYTES + 1) for file in files]
     if sum(map(len, found)) > capture.MAX_BYTES:
         raise ApiError("This is too large.", code="TOO_LARGE", status=413)
-    return [capture.recognize(data) for data in found if data]
+    known = [capture.recognize(data) for data in found if data]
+    allowed = await limits.current()
+    if len(known) > allowed.files:
+        raise ApiError("These are too many files.", code="TOO_LARGE", status=413)
+    biggest = allowed.photo_mb * 1024 * 1024
+    if any(len(one.data) > biggest for one in known if one.mime[:5] == "image"):
+        raise ApiError("This photo is too large.", code="TOO_LARGE", status=413)
+    return sound.within(known, allowed.longest_audio)
 
 
 def _today(day: date | None) -> date:
@@ -67,6 +74,7 @@ async def read(
     note: Annotated[str, Form(max_length=capture.MAX_TEXT)] = "",
     today: Annotated[date | None, Form()] = None,
     capture_id: Annotated[UUID | None, Form()] = None,
+    draft: Annotated[str | None, Form(max_length=refine.MAX_DRAFT)] = None,
     about: Annotated[
         str | None,
         Form(
@@ -76,7 +84,8 @@ async def read(
 ) -> CaptureOut:
     """Reads photos, an audio or a text, and answers with drafts to confirm. With an id
     chosen by the app, it can ask for them later, if it was closed meanwhile. With
-    `about`, it is what to change in one service or expense."""
+    `about`, it is what to change in one service or expense, and with `draft` in one
+    that waits for a yes."""
     await features.require(member.email, features.CAPTURE)
     if capture_id and (known := await capture.find(member, capture_id)):
         return _capture_out(known)
@@ -84,7 +93,15 @@ async def read(
     if not media and not note.strip():
         raise ApiError("There is nothing to read.", code="NOTHING_FOUND", status=422)
     said = note.strip().replace("\0", "")
-    if about:
+    if draft:
+        try:
+            waiting = refine.DraftIn.model_validate_json(draft)
+        except ValidationError:
+            raise ApiError(code="WRONG_INPUT", status=422) from None
+        kept = await refine.refine(
+            member, waiting, said, media, _today(today), capture_id
+        )
+    elif about:
         kept = await adjust(member, about, said, media, _today(today), capture_id)
     else:
         kept = await listen(member, said, media, _today(today), capture_id)

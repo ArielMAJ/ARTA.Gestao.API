@@ -162,7 +162,9 @@ def app():
 @pytest.fixture(autouse=True, scope="session")
 async def clean_database():
     async with engine.begin() as db:
-        await db.execute(text("TRUNCATE people, companies, oauth_clients CASCADE"))
+        await db.execute(
+            text("TRUNCATE people, companies, platform_limits, oauth_clients CASCADE")
+        )
     yield
     await engine.dispose()
 
