@@ -12,6 +12,7 @@ from src.ai.capture import MAX_BYTES
 from src.ai.models import oidc_token
 from src.exceptions.errors import ApiError, answer, on_surprise
 from src.utils.rate_limits import address_of, consume
+from src.utils.visitors import headers_of, visitor
 
 HEADERS = {
     "Content-Security-Policy": "default-src 'none'; frame-ancestors 'none'",
@@ -68,6 +69,7 @@ class Protection:
             await send(message)
 
         token = oidc_token.set(request.headers.get("x-vercel-oidc-token", ""))
+        person = visitor.set(headers_of(request))
         try:
             if path != "/health":
                 await consume("address", address_of(request))
@@ -82,6 +84,7 @@ class Protection:
             await on_surprise(request.method, error)(scope, receive, protect)
         finally:
             oidc_token.reset(token)
+            visitor.reset(person)
             spent = (time.monotonic() - began) * 1000
             route = scope.get("route")
             logger.info(

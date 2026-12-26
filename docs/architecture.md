@@ -26,7 +26,7 @@ flowchart TD
     ai -->|"pays before, and asks it back when it fails"| credits["ARTA.Credits"]
 ```
 
-### Logging in with the ARTA account
+### Logging in with ARTA, Google or Apple
 
 The account of here stays the same: its companies, roles and credits don't change. ARTA.SSO says which one it is.
 
@@ -37,8 +37,8 @@ sequenceDiagram
     participant A as API
     participant S as ARTA.SSO
     W->>A: GET /auth/methods
-    A-->>W: password, and arta when it is on in the panel
-    W-->>P: goes to ARTA, with state and PKCE kept in the tab
+    A-->>W: password, and the others that are on in the panel
+    W-->>P: goes to ARTA, which goes on to Google or Apple, with state and PKCE kept in the tab
     P->>S: logs in, and agrees once
     S-->>W: /login/arta, with a code
     W->>A: POST /auth/arta: code and verifier
@@ -57,8 +57,13 @@ sequenceDiagram
     A-->>W: login, as the one of a password
 ```
 
+Google and Apple only know ARTA.SSO, and come back to the same address. This API never sees their keys, nor what they answer.
+
 An email alone never opens an account that already exists. The address of the return is always `/login/arta` of `APP_URL`,
 whatever the browser sends, and it has to be in the panel of ARTA.SSO.
+
+When an account is created or connected, ARTA.SSO also gets the address, place and device of the person, for the email
+about new accounts. They aren't kept here.
 
 ## 2. A wall between companies
 
