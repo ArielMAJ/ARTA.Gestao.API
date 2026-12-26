@@ -107,8 +107,8 @@ async def open_with_arta(
     authorization: Authorization = "",
 ) -> ArtaAnswer:
     """
-    Logs in with ARTA, Google or Apple, and creates the account of here in the first
-    time. With a login, connects the other account to it.
+    Logs in with ARTA, Google, Apple or GitHub, and creates the account of here in the
+    first time. With a login, connects the other account to it.
     """
     await consume("login-address", address)
     if authorization:
