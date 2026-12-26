@@ -25,6 +25,21 @@ class Office:
     def about(self) -> str:
         return prompts.about_business(self.forms, self.categories, self.vocabulary)
 
+    @property
+    def shape(self) -> str:
+        return prompts.shape_of(self.forms, self.categories, self.setups)
+
+
+@dataclass(frozen=True)
+class Read:
+    """All that came from one photo, audio or text."""
+
+    drafts: list["Draft"]
+    heard: str = ""
+    """What was said, word by word, for the person to compare"""
+    asked: int = 1
+    """How many times the model was asked"""
+
 
 @dataclass
 class Draft:
@@ -38,8 +53,11 @@ class Draft:
     """Written there and not registered yet"""
     written_total: str | None = None
 
+    is_bare: bool = False
+    """A service of which only the price came"""
+
     def as_json(self) -> dict[str, Any]:
-        return self.__dict__.copy()
+        return {k: v for k, v in self.__dict__.items() if k != "is_bare"}
 
 
 def short(text: str, longest: int) -> str:

@@ -3,7 +3,11 @@
 from collections.abc import Iterable
 from datetime import date
 
-from src.schemas.forms import Category, FormOut, LineKind
+from src.schemas.forms import Category, FieldType, FormOut, LineKind
+from src.utils.enums import ServiceStatus
+
+PREFIX = "f_"
+"""A company can have a field called `date` or `notes` too"""
 
 READ = """\
 Você lê as anotações da empresa {company} e as transforma em registros. Elas podem ser \
@@ -12,13 +16,21 @@ fotos de um caderno escrito à mão, áudios ou mensagens de WhatsApp.
 {business}
 
 Como ler:
+- Preencha todos os campos do que foi dito ou está escrito, e não só o valor. "De Feira \
+para Serrinha" são a origem e o destino. "Um Gol prata" são o veículo e a cor, cada um no \
+campo dele. "Rodei 340" é a quilometragem, e "a três e cinquenta" é o preço de cada km.
+- Em um áudio os números vêm por extenso e com pausas: "duzentos e dez" é 210, "três e \
+cinquenta" depois de um preço de km é 3.50, e uma placa pode vir letra por letra ("bê, \
+erre, á" é BRA) ou com palavras no lugar das letras ("bola" é B). Vários serviços ou \
+despesas podem vir na mesma fala: cada um é um registro. Sem data dita, a data é hoje.
 - Copie só o que está escrito ou foi dito. Nunca invente: deixe de fora o que não aparece.
 - Um traço de lado a lado, muitas vezes com um X ou asterisco no meio, separa um registro \
 do outro. A data no topo da página vale para o que não tem data própria.
 - O que foi riscado e corrigido por cima vale como a correção.
 - O texto que aparece ao contrário, do outro lado da folha, não conta.
 - Em `written_total` vai o total que está escrito. Não calcule. Se só existe um valor, ele \
-é o `written_total`. Numa despesa, é quanto ela custou.
+é o `written_total`. Numa despesa, é quanto ela custou. Se só vieram os preços e as \
+quantidades, deixe-o de fora.
 - Em `unsure` vão os nomes dos campos com letra difícil, corrigidos por cima ou \
 deduzidos. É melhor avisar do que errar em silêncio.
 - Situação (`status`): "pg" ou "pago" é paid. "Lançado" é billed. "Cancelado", ou um X \
@@ -33,7 +45,9 @@ serviço (service).
 copie para `notes`.
 
 Hoje é {today}. Um ano com dois números, como "26", é 2026.
-{partners}{setup}"""
+{partners}{setup}
+
+{shape}"""
 
 SETUP = {
     "partner": "um pagador novo, ou preços combinados com um (partner). O nome vai em \
@@ -51,7 +65,7 @@ Conferi o que você leu e encontrei isto:
 {problems}
 
 Olhe de novo só para esses pontos e responda com todos os registros, corrigindo o que \
-estava errado. Se o original está mesmo assim, mantenha e ponha o campo em `unsure`.\
+estava errado, na mesma forma. Se o original está mesmo assim, mantenha e ponha o campo em `unsure`.\
 """
 
 ASSIST = """\
@@ -100,6 +114,76 @@ def _uses(line):
 _POINTS = ("amount", "quantity", "rate", "included")
 
 
+_KINDS = {
+    FieldType.NUMBER: "número",
+    FieldType.MONEY: "dinheiro, só o número",
+    FieldType.PLATE: "placa",
+    FieldType.PHONE: "telefone",
+    FieldType.PLACE: "lugar",
+    FieldType.DATE: "AAAA-MM-DD",
+    FieldType.YES_NO: "true ou false",
+}
+
+
+def _field(field) -> str:
+    about = [
+        _KINDS.get(field.type, ""),
+        field.unit,
+        f"um destes: {', '.join(field.options)}" if field.options else "",
+        field.help,
+    ]
+    more = "; ".join(filter(None, about))
+    return f"  - `{PREFIX}{field.key}`: {field.label}{f' ({more})' if more else ''}"
+
+
+def shape_of(
+    forms: list[FormOut], categories: list[Category], setups: Iterable[str]
+) -> str:
+    """Every name that an answer can have. What has another name would be lost."""
+    lines = [
+        "Responda só com um JSON, sem nada antes nem depois, nesta forma:",
+        '{"heard": "...", "records": [{"kind": "...", ...}, ...]}',
+        "`heard` vem primeiro: em um áudio, é tudo o que foi dito, palavra por palavra. "
+        "Em uma foto ou em um texto, fica vazio.",
+        "Use exatamente estes nomes em cada registro, e só os do que apareceu. Números "
+        "vão com ponto, sem aspas e sem unidade.",
+        f"- `kind`: {', '.join(('service', 'expense', *setups))}",
+        "- `date`: AAAA-MM-DD",
+        f"- `status`: {', '.join(ServiceStatus)}",
+        "- `written_total`: o total",
+        '- `unsure`: lista com os nomes dos campos que geram dúvida, como ["date"]',
+        "- `notes`: o que não coube nos outros campos",
+        "- Em um service: `form` (o tipo de serviço), `partner` (quem paga, se não for o "
+        'próprio cliente), `extras` (lista de {"name", "amount"} para valores a mais, '
+        "como pedágio) e os campos do tipo dele:",
+    ]
+    told: dict[str, str] = {}
+    for form in forms:
+        # What is the same in two types is only explained in the first one
+        same = [
+            f"`{PREFIX}{field.key}`"
+            for field in form.active
+            if told.get(field.key) == _field(field)
+        ]
+        lines.append(f"  {form.name}: {', '.join(same) if same else ''}".rstrip())
+        for field in form.active:
+            if told.get(field.key) != _field(field):
+                told[field.key] = _field(field)
+                lines.append(told[field.key])
+    known = ", ".join(category.key for category in categories)
+    lines.append(
+        f"- Em uma expense: `category` ({known}), `supplier` (onde foi) e `description` "
+        "(o que é)"
+    )
+    if setups:
+        lines.append(
+            "- Nos cadastros: `name`, `contact`, `form`, os preços nos campos do tipo de "
+            'serviço, e `fields` (lista de {"label", "type", "unit", "options"}, com type '
+            f"sendo {', '.join(FieldType)})"
+        )
+    return "\n".join(lines)
+
+
 def about_business(
     forms: list[FormOut], categories: list[Category], vocabulary: str
 ) -> str:
@@ -119,6 +203,7 @@ def read_prompt(
     business: str,
     partners: list[str],
     setups: Iterable[str] = (),
+    shape: str = "",
 ) -> str:
     known = (
         f"Quem já está cadastrado como pagador: {', '.join(partners)}. "
@@ -132,6 +217,7 @@ def read_prompt(
         business=business,
         partners=known,
         setup=_setup(setups),
+        shape=shape,
     )
 
 

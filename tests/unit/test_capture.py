@@ -112,12 +112,12 @@ async def ask_in_order(*replies):
     left = list(replies)
     asked = []
 
-    async def ask(system, messages, schema):
+    async def ask(system, messages, schema=None):
         asked.append(messages)
         return left.pop(0)
 
-    drafts, times = await read(ask, "x", [], OFFICE, TODAY)
-    return drafts, times, asked
+    found = await read(ask, "x", [], OFFICE, TODAY)
+    return found.drafts, found.asked, asked
 
 
 async def test_looks_again_only_when_something_does_not_agree():
@@ -139,9 +139,34 @@ async def test_keeps_the_first_when_the_second_is_worse():
 
 async def test_answer_that_is_not_json():
     for text in ("no", '{"records": 3}', "[]"):
+        # The second time with the schema
+        strange = Reply(text, (), "m", 1, 1, 0)
         with pytest.raises(ApiError) as error:
-            await ask_in_order(Reply(text, (), "m", 1, 1, 0))
+            await ask_in_order(strange, strange)
         assert error.value.code == "UNREADABLE"
+
+
+async def test_a_service_with_only_its_price_is_looked_at_again():
+    bare = {"kind": "service", "form": "Guincho", "written_total": 1250}
+    drafts, times, asked = await ask_in_order(reply(bare), reply(RIGHT))
+    assert times == 2
+    assert "só veio o valor" in asked[1][-1].text
+    assert drafts[0].fields["values"]["km"] == "340"
+
+
+def test_names_that_are_almost_right():
+    """The model doesn't always use the name that it was told."""
+    trip = {"km": 340, "Valor da saída": 200, "values": {"f_km_rate": 3.5}}
+    values = draft(**trip, written_total=0).fields["values"]
+    assert (values["km"], values["exit_fee"]) == ("340", "200.00")
+    assert values["km_rate"] == "3.50"
+
+
+def test_the_model_knows_the_name_of_every_field():
+    for form in FORMS:
+        for field in form.active:
+            assert f"`f_{field.key}`" in OFFICE.shape
+            assert f": {field.label}" in OFFICE.shape
 
 
 def test_files_by_what_is_inside():
