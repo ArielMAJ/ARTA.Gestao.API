@@ -84,10 +84,12 @@ async def test_what_changes_meanwhile_repeats_and_skips_nothing(office):
     before = ids(await pages_of(office.admin, path))
     first = (await office.admin.get(path)).json()
     # The last one that was seen goes away, and new ones come at the top
-    assert (await office.admin.delete(f"{path}/{before[49]}")).status_code == 204
+    deleted = await office.admin.delete(f"{path}/{before[49]}")
+    assert deleted.status_code == 204
     for _ in range(3):
         new = {"category": "fuel", "date": "2026-12-31", "amount": 5}
-        assert (await office.admin.post(path, json=new)).status_code == 201
+        made = await office.admin.post(path, json=new)
+        assert made.status_code == 201
     then = (await office.admin.get(path, params={"after": first["next"]})).json()
     assert ids([then]) == before[50:100]
 
