@@ -8,6 +8,7 @@ import json
 from collections.abc import AsyncIterator
 from contextlib import suppress
 from datetime import date
+from typing import Any
 from uuid import UUID
 
 from loguru import logger
@@ -15,10 +16,11 @@ from starlette.requests import ClientDisconnect
 from starlette.responses import StreamingResponse
 from starlette.types import Receive, Scope, Send
 
-from src.ai import assistant, calls, capture, prompts
+from src.ai import assistant, calls, capture, listen, prompts
 from src.ai.models import File, Message
 from src.ai.writer import Writer
 from src.exceptions.errors import ApiError
+from src.schemas.chats import MessageOut
 from src.services import chats, credits
 from src.services.access import Member
 
@@ -35,7 +37,7 @@ async def answer(
         member, chat_id, text, len(files)
     )
     writer = Writer()
-    turns = [assistant.Turn(role=one.role, text=one.text) for one in remembered]
+    turns = recall(remembered)
     work = asyncio.create_task(
         _work(member, chat_id, message_id, turns, files, today, writer, is_new)
     )
@@ -89,25 +91,29 @@ async def _work(
         action = await credits.action_of(files, alone="question")
         async with credits.paid(member, action):
             office = await capture.office_of(member)
-            text, used, drafts = await assistant.work(
-                member, office, turns, files, today, writer
-            )
+            said = await listen.answer(member, office, turns, files, today, writer)
+            text, drafts = said.text, said.drafts
             kept = await capture.keep(member, "assistant", drafts) if drafts else None
             await _stop(saving)
+            asked = "\n".join(filter(None, (turns[-1].text, said.heard)))
+            if said.heard:
+                await chats.hear(member, message_id, asked)
             await chats.write(
                 member,
                 message_id,
                 text=text,
-                used=used,
+                used=said.used,
                 capture_id=kept.id if kept else None,
                 state="done",
             )
             ready = await chats.message(member, message_id)
             # Nothing when the conversation was deleted meanwhile
             if ready:
-                writer.tell("done", message=ready.model_dump(mode="json"))
+                message = ready.model_dump(mode="json")
+                writer.tell("done", message=message, said=asked)
             if ready and is_new:
-                await _name(member, chat_id, turns[-1].text, text, writer)
+                about = text or _in_words(message["drafts"], {})
+                await _name(member, chat_id, turns[-1].text, asked, about, writer)
     except Exception as error:
         await _stop(saving)
         is_known = isinstance(error, ApiError)
@@ -121,6 +127,32 @@ async def _work(
     finally:
         await _stop(saving)
         writer.close()
+
+
+def recall(messages: list[MessageOut]) -> list[assistant.Turn]:
+    """For the model. The files aren't kept, but what was prepared from them is, so that
+    it can be corrected in words. The last message is the one that is asked now."""
+    turns = []
+    for index, one in enumerate(messages):
+        text = one.text
+        if one.role == "user" and one.files and index < len(messages) - 1:
+            text = f"{text}\n({one.files} arquivo enviado)".strip()
+        if one.drafts:
+            text = f"{text}\n\n{_in_words(one.drafts, one.settled)}".strip()
+        turns.append(assistant.Turn(role=one.role, text=text))
+    return turns
+
+
+_DONE = {"saved": "salvo pela pessoa", "left": "descartado pela pessoa"}
+
+
+def _in_words(drafts: list[dict[str, Any]], settled: dict[int, str]) -> str:
+    lines = [
+        f"- {one['kind']}, {_DONE.get(settled.get(at, ''), 'espera a confirmação')}: "
+        f"{json.dumps(one['fields'], ensure_ascii=False)}"
+        for at, one in enumerate(drafts)
+    ]
+    return "\n".join(["Rascunhos desta resposta:", *lines])[: assistant.MAX_ANSWER]
 
 
 async def _keep_saving(member: Member, message_id: UUID, writer: Writer) -> None:
@@ -142,7 +174,12 @@ async def _stop(task: asyncio.Task) -> None:
 
 
 async def _name(
-    member: Member, chat_id: UUID, asked: str, answered: str, writer: Writer
+    member: Member,
+    chat_id: UUID,
+    written: str,
+    asked: str,
+    answered: str,
+    writer: Writer,
 ) -> None:
     """A short name for a new conversation. Without one, it keeps its first words."""
     try:
@@ -159,7 +196,7 @@ async def _name(
         lines = reply.text.strip().splitlines()
         title = chats.first_title(lines[0].strip(" \"'“”*#.")) if lines else ""
         if title and await chats.give_title(
-            member, chat_id, title, chats.first_title(asked)
+            member, chat_id, title, chats.first_title(written)
         ):
             writer.tell("title", title=title)
     except Exception as error:

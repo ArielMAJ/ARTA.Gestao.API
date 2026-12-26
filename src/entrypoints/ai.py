@@ -23,7 +23,7 @@ from src.utils.pages import After, Limit, Offset
 router = APIRouter(tags=["AI"])
 changes = [Depends(count_change)]
 
-Said = text(capture.MAX_TEXT, 1)
+Said = text(capture.MAX_TEXT)
 Words = text(100)
 Files = Annotated[list[UploadFile], File(max_length=4)]
 
@@ -178,7 +178,7 @@ async def delete_chat(member: CurrentMember, chat_id: UUID) -> None:
 async def say(
     member: CurrentMember,
     chat_id: UUID,
-    text: Annotated[Said, Form()],
+    text: Annotated[Said, Form()] = "",
     files: Files = [],  # noqa: B006
     today: Annotated[date | None, Form()] = None,
 ) -> StreamingResponse:
@@ -186,6 +186,8 @@ async def say(
     the id of a new conversation, to ask for it later if it was closed meanwhile."""
     await features.require(member.email, features.ASSISTANT)
     media = await _read_files(files)
+    if not media and not text:
+        raise ApiError(code="WRONG_INPUT", status=422)
     return await talking.answer(member, chat_id, text, media, _today(today))
 
 

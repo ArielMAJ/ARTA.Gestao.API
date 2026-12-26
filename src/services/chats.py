@@ -144,7 +144,7 @@ async def _with_drafts(
 
 async def begin(
     member: Member, chat_id: UUID, text: str, files: int
-) -> tuple[bool, UUID, list[ChatMessage]]:
+) -> tuple[bool, UUID, list[MessageOut]]:
     """
     Keeps what the person said, and the place of the answer. Says if the conversation is
     new, which message will be the answer, and what the model has to remember.
@@ -204,7 +204,24 @@ async def begin(
         # A conversation begins with the person
         while remembered[0].role != "user":
             remembered.pop(0)
-    return bool(made) or not before, answer.id, remembered
+        await db.flush()
+        told = await _with_drafts(db, remembered)
+    return bool(made) or not before, answer.id, told
+
+
+async def hear(member: Member, answer_id: UUID, words: str) -> None:
+    """What was said in an audio takes its place in the conversation."""
+    async with tenant(member.company_id) as db:
+        answer = await db.get(ChatMessage, answer_id)
+        if answer:
+            await db.execute(
+                update(ChatMessage)
+                .where(
+                    ChatMessage.chat_id == answer.chat_id,
+                    ChatMessage.position == answer.position - 1,
+                )
+                .values(text=words)
+            )
 
 
 async def write(member: Member, message_id: UUID, **fields: object) -> bool:

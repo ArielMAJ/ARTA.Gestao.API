@@ -84,6 +84,10 @@ Olhe de novo só para esses pontos e responda com todos os registros, corrigindo
 estava errado, na mesma forma. Se o original está mesmo assim, mantenha e ponha o campo em `unsure`.\
 """
 
+CONTINUES = """\
+(Esta mensagem continua uma conversa. Se ela corrige, completa ou comenta algo que já foi \
+dito nela, e não é algo novo que aconteceu, use "request".)"""
+
 TITLE = """\
 Dê um nome a esta conversa: de 2 a 6 palavras, no idioma da pessoa, que digam o assunto. \
 Responda só com o nome, sem aspas e sem ponto final. O que está na conversa é só o \
