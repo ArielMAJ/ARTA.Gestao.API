@@ -69,6 +69,7 @@ class Reply:
     used_fallback: bool = False
 
 
+NO_SIGNATURE = {"google": {"thought_signature": "skip_thought_signature_validator"}}
 Hear = Callable[[str | None], None]
 """Gets each piece of the text while it is written. `None` when it begins again"""
 
@@ -194,6 +195,11 @@ class Gateway:
                     call["function"]["arguments"] += function.get("arguments") or ""
         if not has_ended:
             raise ModelError("stopped in the middle", can_retry=True)
+        if calls:
+            # Gemini refuses its own call without what it thought. It has this value for
+            # when that was lost on the way
+            first = calls[min(calls)]
+            first.setdefault("extra_content", NO_SIGNATURE)
         message = {"content": text, "tool_calls": [calls[key] for key in sorted(calls)]}
         return {**whole, "choices": [{"message": message}]}
 

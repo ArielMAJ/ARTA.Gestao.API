@@ -47,6 +47,8 @@ def in_pieces(reply: dict) -> bytes:
     for index, call in enumerate(message.get("tool_calls", ())):
         name, given = call["function"]["name"], call["function"]["arguments"]
         begins = {"index": index, "id": call["id"], "function": {"name": name}}
+        if thought := call.get("extra_content"):
+            begins["extra_content"] = thought
         deltas.append({"tool_calls": [begins]})
         for part in (given[:4], given[4:]):
             deltas.append(

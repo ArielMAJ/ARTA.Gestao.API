@@ -67,6 +67,22 @@ async def test_written_little_by_little_and_kept(world, office):
     assert one["id"] == chat and not one["is_writing"]
 
 
+async def test_what_gemini_thought_goes_back(world, office):
+    thought = {"google": {"thought_signature": "abc"}}
+    lost = {"google": {"thought_signature": "skip_thought_signature_validator"}}
+    for sent, back in ((thought, thought), (None, lost)):
+        world.will_say("", calls=[("list_partners", {})])
+        call = world.answers[-1]["choices"][0]["message"]["tool_calls"][0]
+        if sent:
+            call["extra_content"] = sent
+        world.will_say("Pronto.")
+        world.will_say("Nome")
+        await say(office.admin, office, str(uuid4()), "quem paga?")
+        [again] = world.asked[-2]["messages"][-2]["tool_calls"]
+        assert again["extra_content"] == back
+        assert again["function"] == {"name": "list_partners", "arguments": "{}"}
+
+
 async def test_name_search_and_delete(world, office):
     chats = [str(uuid4()) for _ in range(2)]
     for chat, words in zip(chats, ("Guinchos de Feira", "Gastos 100%"), strict=True):
