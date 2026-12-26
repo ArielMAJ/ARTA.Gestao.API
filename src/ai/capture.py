@@ -18,9 +18,11 @@ from decimal import Decimal, InvalidOperation
 from typing import Any
 from uuid import UUID, uuid4
 
+from sqlalchemy import select
+
 from src.ai import calls, prompts, setup
 from src.ai.models import File, Message, Reply
-from src.ai.office import Draft, Office, find_named, find_partner, short, simple
+from src.ai.office import Draft, Office, Read, find_named, find_partner, short, simple
 from src.ai.reading import SETUP_KINDS, Record, answer_schema, to_record
 from src.database.engine import tenant
 from src.database.models import Capture
@@ -133,10 +135,15 @@ def _fill_service(draft: Draft, record: Record, office: Office) -> None:
         draft.unsure.append("form_id")
     values: dict[str, Any] = {}
     notes = [short(record.notes, 1500)]
+    known = {one.key for one in form.fields}
+    # By its label, when the model didn't use the name
+    by_label = {
+        simple(key): value for key, value in record.values.items() if key not in known
+    }
     for one in form.active:
-        if one.key not in record.values:
+        written = record.values.get(one.key, by_label.get(simple(one.label)))
+        if written is None:
             continue
-        written = record.values[one.key]
         try:
             value = read_value(one, _rounded(one.type, written))
             if value is not None:
@@ -158,8 +165,10 @@ def _fill_service(draft: Draft, record: Record, office: Office) -> None:
         ],
         "notes": "\n".join(filter(None, notes))[:2000],
     }
+    draft.is_bare = not values and not record.partner
     _use_rates(draft, record, office, form)
-    _check_total(draft, form, _money(record.written_total))
+    # Zero is what comes when there isn't one
+    _check_total(draft, form, _money(record.written_total or None))
 
 
 def _rounded(kind: FieldType, value: Any) -> Any:
@@ -270,6 +279,11 @@ def _explain(drafts: list[Draft], office: Office) -> str:
                 f"{_calculate(draft, form)}, mas o total escrito é "
                 f"{draft.written_total}. Algum desses números foi lido errado."
             )
+        if draft.is_bare:
+            problems.append(
+                f"- Registro {index}: só veio o valor. Falta quem pagou, o cliente, o "
+                "veículo, o trajeto, as quantidades e os preços, se apareceram."
+            )
         if "BAD_PLATE" in draft.problems:
             problems.append(f"- Registro {index}: a placa não tem o formato de uma.")
         if "DATE_FAR" in draft.problems:
@@ -278,89 +292,111 @@ def _explain(drafts: list[Draft], office: Office) -> str:
     return "\n".join(problems)
 
 
-def _parse(reply: Reply) -> list[Record]:
+def _parse(reply: Reply) -> tuple[list[Record], str]:
     # Some answers come inside of a block of code
     found = re.search(r"\{.*\}", reply.text, re.S)
     try:
-        records = json.loads(found[0] if found else "")["records"]
-        read = [to_record(one) for one in records if isinstance(one, dict)]
-        return [record for record in read if record][:MAX_RECORDS]
+        answer = json.loads(found[0] if found else "")
+        read = [to_record(one) for one in answer["records"] if isinstance(one, dict)]
+        records = [record for record in read if record][:MAX_RECORDS]
+        return records, short(str(answer.get("heard") or ""), MAX_TEXT)
     except (ValueError, KeyError, TypeError):
         raise ApiError(
             "It wasn't possible to read this.", code="UNREADABLE", status=422
         ) from None
 
 
-async def read(
-    ask, text: str, files: list[File], office: Office, today: date
-) -> tuple[list[Draft], int]:
-    """Without the database, so that the evaluations use exactly this. Also says how
-    many times the model was asked."""
+async def read(ask, text: str, files: list[File], office: Office, today: date) -> Read:
+    """Without the database, so that the evaluations use exactly this."""
     system = prompts.read_prompt(
         today,
         office.company,
         office.about,
         [one.name for one in office.partners],
         office.setups,
+        office.shape,
     )
-    schema = answer_schema(office.forms, office.categories, office.setups)
     question = Message("user", text or "Leia tudo o que está aqui.", tuple(files))
-    reply = await ask(system, [question], schema=schema)
-    drafts = [to_draft(one, office, today) for one in _parse(reply)]
+    # The names are in the prompt. With only a schema, what isn't required was left out
+    reply = await ask(system, [question])
+    try:
+        records, heard = _parse(reply)
+    except ApiError:
+        schema = answer_schema(office.forms, office.categories, office.setups)
+        records, heard = _parse(await ask(system, [question], schema=schema))
+        return Read([to_draft(one, office, today) for one in records], heard, 2)
+    drafts = [to_draft(one, office, today) for one in records]
     problems = _explain(drafts, office)
     if not problems:
-        return drafts, 1
+        return Read(drafts, heard)
 
     repair = Message("user", prompts.REPAIR.format(problems=problems))
     try:
-        again = await ask(
-            system, [question, Message("model", reply.text), repair], schema=schema
-        )
-        second = [to_draft(one, office, today) for one in _parse(again)]
+        again = await ask(system, [question, Message("model", reply.text), repair])
+        second = [to_draft(one, office, today) for one in _parse(again)[0]]
     except ApiError:
         # The first one is still useful, and says what is wrong with it
-        return drafts, 2
+        return Read(drafts, heard, 2)
     # It can also get worse, or forget some of them
     is_better = len(second) >= len(drafts) and _count(second) <= _count(drafts)
-    return (second if is_better else drafts), 2
+    return Read(second if is_better else drafts, heard, 2)
 
 
 def _count(drafts: list[Draft]) -> int:
-    return sum(len(draft.problems) for draft in drafts)
+    return sum(len(draft.problems) + draft.is_bare for draft in drafts)
 
 
 async def capture(
-    member: Member, text: str, files: list[File], today: date
-) -> tuple[UUID, list[dict[str, Any]]]:
+    member: Member,
+    text: str,
+    files: list[File],
+    today: date,
+    capture_id: UUID | None = None,
+) -> Capture:
     async def ask(*args, **options) -> Reply:
         return await calls.generate(member, "capture", *args, **options)
 
     async with credits.paid(member, credits.action_of(files, alone="text")):
-        drafts, _ = await read(ask, text, files, await office_of(member), today)
-        drafts = [draft for draft in drafts if draft.fields]
+        found = await read(ask, text, files, await office_of(member), today)
+        drafts = [draft for draft in found.drafts if draft.fields]
         if not drafts:
             raise ApiError(
                 "There is no service or expense here.", code="NOTHING_FOUND", status=422
             )
         kind = files[0].mime.split("/")[0] if files else "text"
-        return await keep(member, kind, drafts)
+        return await keep(member, kind, drafts, found.heard, capture_id)
 
 
 async def keep(
-    member: Member, kind: str, drafts: list[Draft]
-) -> tuple[UUID, list[dict[str, Any]]]:
+    member: Member,
+    kind: str,
+    drafts: list[Draft],
+    heard: str = "",
+    capture_id: UUID | None = None,
+) -> Capture:
     """Remembers what was read, to compare with what the person saves."""
     # As the database will give them back
     values = json.loads(json.dumps([draft.as_json() for draft in drafts]))
-    capture_id = uuid4()
+    kept = Capture(
+        id=capture_id or uuid4(),
+        company_id=member.company_id,
+        created_by=member.person_id,
+        kind=kind,
+        drafts=values,
+        heard=heard,
+    )
     async with tenant(member.company_id) as db:
-        db.add(
-            Capture(
-                id=capture_id,
-                company_id=member.company_id,
-                created_by=member.person_id,
-                kind=kind,
-                drafts=values,
+        db.add(kept)
+    return kept
+
+
+async def find(member: Member, capture_id: UUID) -> Capture | None:
+    """Only what this person sent."""
+    async with tenant(member.company_id) as db:
+        return await db.scalar(
+            select(Capture).where(
+                Capture.id == capture_id,
+                Capture.company_id == member.company_id,
+                Capture.created_by == member.person_id,
             )
         )
-    return capture_id, values

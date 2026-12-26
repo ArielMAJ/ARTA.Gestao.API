@@ -8,6 +8,7 @@ from typing import Any
 
 from pydantic import BaseModel, Field, ValidationError
 
+from src.ai.prompts import PREFIX
 from src.schemas.forms import Category, FieldType, FormOut
 from src.utils.enums import ServiceStatus
 
@@ -56,17 +57,18 @@ _TYPES = {
     FieldType.MONEY: "number",
     FieldType.YES_NO: "boolean",
 }
-PREFIX = "f_"
-"""A company can have a field called `date` or `notes` too"""
 
 
 def to_record(raw: dict[str, Any]) -> Record | None:
     """None when it isn't a record at all."""
     own = {k: v for k, v in raw.items() if k in _OWN and v is not None}
+    nested = raw.get("values")
+    # Without the prefix, or inside of another one, it is still what was read
+    all_of = {**raw, **(nested if isinstance(nested, dict) else {})}
     values = {
         key.removeprefix(PREFIX): value
-        for key, value in raw.items()
-        if key.startswith(PREFIX) and value not in (None, "")
+        for key, value in all_of.items()
+        if key not in _OWN and key != "values" and value not in (None, "")
     }
     while True:
         try:

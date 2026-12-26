@@ -100,14 +100,14 @@ async def check(case: dict, kind: str, ask, score: Score, spent: Spent) -> None:
     elif kind == "image":
         files, text = [recognize(as_photo(text, len(case["id"])))], ""
     try:
-        drafts, asked = await read(ask, text, files, OFFICE, TODAY)
+        found = await read(ask, text, files, OFFICE, TODAY)
     except ApiError as error:
         spent.failures += 1
         score.add("records", False, f"{case['id']}: {error.code}", warned=True)
         return
-    spent.second_looks += asked - 1
+    spent.second_looks += found.asked - 1
     before = len(score.mistakes)
-    compare(score, case["expected"], drafts, FORMS)
+    compare(score, case["expected"], found.drafts, FORMS)
     for index in range(before, len(score.mistakes)):
         score.mistakes[index] = f"{case['id']}, {score.mistakes[index]}"
 

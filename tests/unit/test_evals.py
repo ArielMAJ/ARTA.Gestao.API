@@ -49,8 +49,8 @@ async def test_a_perfect_reading_has_no_mistakes(monkeypatch):
     pretend(monkeypatch)
     score, spent = await run(load(private=False), "text")
     assert score.mistakes == []
-    # Only the note whose sum is wrong on purpose
-    assert spent.second_looks == 1
+    # The note whose sum is wrong on purpose, and the one with only a price
+    assert spent.second_looks == 2
 
 
 async def test_a_misread_digit_is_found_and_has_a_warning(monkeypatch):

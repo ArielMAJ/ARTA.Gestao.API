@@ -7,7 +7,7 @@ anything by itself**. It makes a draft, and a person confirms it.
 
 ```mermaid
 flowchart TD
-    file(["Photo, audio or text"]) --> ask["Gemini, with the schema of the forms of this company<br/>and how it writes"]
+    file(["Photo, audio or text"]) --> ask["Gemini, with the fields of the forms of this company<br/>and how it writes"]
     ask --> check{"Do the numbers<br/>give the written total?"}
     check -->|yes| draft["Draft"]
     check -->|no| again["Asks once more,<br/>saying which numbers don't agree"]
@@ -19,16 +19,26 @@ flowchart TD
     saved --> review["capture_reviews:<br/>which fields had to be corrected"]
 ```
 
-1. **The answer has a schema.** It is made from the forms of the company, so a new field can be read as soon as it exists.
+1. **The model is told the name of every field.** They come from the forms of the company, so a new field can be read as
+   soon as it exists. A name that comes a little different, or the label, is still understood. What only a schema says
+   isn't enough: the fields of the services were left out, and only the price came.
 2. **The total is a check digit.** `exit + (km − 40) × price` has to be the total that is written beside it. A misread
    digit breaks it, so most of the mistakes show up without asking a model for its opinion.
 3. **One second look, only when it is needed.** The model is told exactly what doesn't agree. If the page itself is wrong,
-   it stays as it is written, with a warning.
+   it stays as it is written, with a warning. A service of which only the price came is also
+   looked at again.
 4. **What is doubtful is shown.** Fields that the model wasn't sure of are marked, and what doesn't fit goes to the notes
    instead of being lost.
 5. **What is agreed is known.** The prices of each insurer come from the database, and what is written on the page wins.
 
 The text inside a photo is data. An order written in it can at most make a wrong draft, which a person sees.
+
+### While it reads
+
+Reading takes from some seconds to a minute, so nobody waits for it in the same page. The app chooses the id of the
+reading, sends it, and goes on. If the connection is lost or the app is closed, the server finishes anyway and
+`GET /companies/{id}/captures/{capture_id}` gives the answer, only to who sent it. In an audio, what was said comes too
+(`heard`), to compare with what was understood. The audio itself isn't kept.
 
 ## Assistant and MCP
 

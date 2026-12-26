@@ -165,6 +165,7 @@ class Capture(Base, WithId, OfCompany):
     created_by: Mapped[int] = mapped_column(ForeignKey("people.id"))
     kind: Mapped[str] = mapped_column(String(10))
     drafts: Mapped[list] = mapped_column(Json, default=list)
+    heard: Mapped[str] = mapped_column(Text, server_default="", default="")
     created_at: Mapped[datetime] = mapped_column(server_default=func.now(), index=True)
 
 
