@@ -50,8 +50,12 @@ sequenceDiagram
         A->>S: creates the account
     else There is an account with this email
         S-->>A: a ticket
-        A-->>W: asks for its password
-        W->>A: POST /auth/arta/connect
+        A-->>W: how to show that it is theirs
+        opt By email
+            W->>A: POST /auth/arta/code
+            A->>S: sends a code to the email of the account
+        end
+        W->>A: POST /auth/arta/connect, with the password, the code or another login that opens it
         A->>S: connects both
     end
     A-->>W: login, as the one of a password

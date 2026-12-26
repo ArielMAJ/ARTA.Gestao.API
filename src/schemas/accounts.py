@@ -85,15 +85,30 @@ class ArtaCodeIn(Input):
 
 class ArtaTicketIn(Input):
     ticket: Annotated[str, Field(min_length=20, max_length=100)]
-    password: Annotated[str, Field(min_length=1, max_length=128)]
+
+
+class ArtaProofIn(ArtaTicketIn):
+    """One way to show that the account that is here is of the same person."""
+
+    password: Annotated[str | None, Field(min_length=1, max_length=128)] = None
+    email_code: Annotated[str | None, Field(pattern=r"^[0-9]{1,20}$")] = None
+    login: ArtaCodeIn | None = None
+    """With another account, which already opens the one of here"""
+
+    def is_one(self) -> bool:
+        """Not a validator, as its error would have the password"""
+        proofs = (self.password, self.email_code, self.login)
+        return sum(proof is not None for proof in proofs) == 1
 
 
 class ArtaAnswer(Output):
-    """The login, or a ticket to send with the password of the account that is here."""
+    """The login, or a ticket to send with a proof that the account here is theirs."""
 
     access_token: str | None = None
     expires_at: datetime | None = None
     missing: str | None = None
+    ways: list[str] = []
+    """How to prove it: `password`, `email`, or what already opens the account"""
     ticket: str | None = None
     email: str | None = None
     is_email_sent: bool | None = None

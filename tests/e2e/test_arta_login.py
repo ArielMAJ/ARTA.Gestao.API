@@ -95,6 +95,86 @@ async def test_an_account_that_exists_asks_for_its_password(client_of, world):
     assert right.json()["access_token"] == "token-new"
 
 
+@pytest.mark.parametrize("has_emails", [True, False])
+async def test_says_how_to_show_that_the_account_is_theirs(
+    client_of, world, has_emails
+):
+    if has_emails:
+        world.turn_on("emails")
+    ways = ["google", "facebook", "password", "email"]
+    world.sso[OPEN] = ok(missing="password", ticket=TICKET, email="a@b.co", ways=ways)
+    answer = (await client_of(None).post("/auth/arta", json=GIVEN)).json()
+    assert answer["ways"] == ["google", "password", *(["email"] * has_emails)]
+    # An older ARTA.SSO doesn't say
+    world.sso[OPEN] = ok(missing="password", ticket=TICKET, email="a@b.co")
+    answer = (await client_of(None).post("/auth/arta", json=GIVEN)).json()
+    assert answer["ways"] == ["password"]
+
+
+async def test_connects_with_a_code_sent_by_email(client_of, world):
+    nobody = client_of(None)
+    asked = {"ticket": TICKET}
+    off = await nobody.post("/auth/arta/code", json=asked)
+    assert off.json()["error"]["code"] == "EMAILS_UNAVAILABLE"
+    assert not world.sent_to_sso
+    world.turn_on("emails")
+    world.sso["/auth/external/code"] = httpx.Response(204)
+    assert (await nobody.post("/auth/arta/code", json=asked)).status_code == 204
+    assert world.sent_to_sso[-1][:2] == ("/auth/external/code", asked)
+
+    given = {**asked, "email_code": "123456"}
+    for answer, code in (
+        (refused(401), "WRONG_CODE"),
+        (refused(400, "code_over"), "CODE_OVER"),
+        (refused(400), "ARTA_EXPIRED"),
+    ):
+        world.sso[CONNECT] = answer
+        failed = await nobody.post("/auth/arta/connect", json=given)
+        assert failed.json()["error"]["code"] == code
+    world.sso[CONNECT] = ok(**LOGIN)
+    right = await nobody.post("/auth/arta/connect", json=given)
+    assert right.json()["access_token"] == "token-new"
+    assert world.sent_to_sso[-1][1] == given
+
+
+async def test_connects_with_another_login_that_opens_it(client_of, world):
+    nobody = client_of(None)
+    given = {"ticket": TICKET, "login": GIVEN}
+    world.sso[CONNECT] = refused(403, "another_account")
+    other = await nobody.post("/auth/arta/connect", json=given)
+    assert other.json()["error"]["code"] == "OTHER_ACCOUNT"
+    world.sso[CONNECT] = ok(**LOGIN)
+    right = await nobody.post("/auth/arta/connect", json=given)
+    assert right.json()["access_token"] == "token-new"
+    assert world.sent_to_sso[-1][1] == {
+        "ticket": TICKET,
+        "login": {
+            "code": GIVEN["code"],
+            "code_verifier": GIVEN["verifier"],
+            "redirect_uri": "http://localhost:5173/login/arta",
+        },
+    }
+
+
+@pytest.mark.parametrize(
+    "proof",
+    [
+        {},
+        {"password": "uma-Senha-9x", "email_code": "123456"},
+        {"email_code": "1" * 21},
+        {"email_code": "12 or 1"},
+        {"login": {"code": "x"}},
+        {"login": {**GIVEN, "redirect_uri": "https://evil.example"}},
+    ],
+)
+async def test_wrong_proofs_are_refused_before_asking(client_of, world, proof):
+    given = {"ticket": TICKET, **proof}
+    answer = await client_of(None).post("/auth/arta/connect", json=given)
+    assert answer.status_code == 422
+    assert "uma-Senha-9x" not in answer.text
+    assert not world.sent_to_sso
+
+
 async def test_connects_only_the_account_that_is_logged_in(client_of, world):
     person = world.add()
     world.sso[OPEN] = ok(**LOGIN)

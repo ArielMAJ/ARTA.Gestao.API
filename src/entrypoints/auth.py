@@ -6,6 +6,7 @@ from src.exceptions.errors import Unavailable
 from src.schemas.accounts import (
     ArtaAnswer,
     ArtaCodeIn,
+    ArtaProofIn,
     ArtaTicketIn,
     ConnectedLogins,
     EmailIn,
@@ -123,10 +124,20 @@ async def open_with_arta(
 
 
 @router.post("/arta/connect")
-async def connect_arta(given: ArtaTicketIn, address: Address) -> TokenOut:
-    """With the password of the account that is here, which has the same email."""
+async def connect_arta(given: ArtaProofIn, address: Address) -> TokenOut:
+    """
+    With one proof that the account that is here is theirs: its password, the code sent
+    to its email, or another login that already opens it.
+    """
     await consume("login-address", address)
-    return await arta_login.connect(given.ticket, given.password)
+    return await arta_login.connect(given)
+
+
+@router.post("/arta/code", status_code=204)
+async def send_code(given: ArtaTicketIn, address: Address) -> None:
+    await _require_emails()
+    await consume("emails", address)
+    await arta_login.send_code(given.ticket)
 
 
 @router.get("/arta")
