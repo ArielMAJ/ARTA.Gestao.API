@@ -43,6 +43,31 @@ ajuste pedido agora. Não prepare nada além dela.
 
 O ajuste: {asked}"""
 
+FILL_IN = """\
+A pessoa está preenchendo este registro novo no formulário, e nada foi salvo. Isto é o \
+que já está nele, com os valores iniciais do próprio formulário:
+{now}
+
+Responda com o registro completo, do mesmo `kind` (nunca "request"): o que ela disser \
+ou mostrar agora vale mais do que o que já está lá, e o resto continua igual. O que \
+ninguém disse fica de fora. Só responda com mais de um se ela falar claramente de mais \
+de um.
+
+O que ela disse: {asked}"""
+
+CREATE = """\
+A pessoa está na página de cadastrar {what}, e nada foi salvo. O que já preencheu:
+{now}
+
+Prepare o cadastro novo, completo, com a ferramenta {tool}: o que ela já preencheu e o \
+que diz agora. Não invente o que falta, e não prepare nada além dele.
+
+O que ela disse: {asked}"""
+WHAT_IS_NEW = {
+    "partner": ("um pagador", "save_partner"),
+    "form": ("um tipo de serviço", "save_service_type"),
+}
+
 
 class DraftIn(Input):
     kind: Literal[
@@ -57,6 +82,8 @@ class DraftIn(Input):
     ]
     fields: dict[str, Any] = Field(max_length=60)
     changes: list[dict[str, Any]] = Field([], max_length=200)
+    by_hand: bool = False
+    """The person is filling it in, in its own page. The AI didn't prepare it"""
 
 
 async def refine(
@@ -97,8 +124,11 @@ async def _read_again(
         return await calls.generate(member, "capture", *args, **options)
 
     now = json.dumps(_as_read(draft, office), ensure_ascii=False)
-    said = READ_AGAIN.format(now=now, asked=asked)
+    said = (FILL_IN if draft.by_hand else READ_AGAIN).format(now=now, asked=asked)
     found = await capture.read(ask, said, files, office, today)
+    if draft.by_hand:
+        records = [one for one in found.drafts if one.kind in ("service", "expense")]
+        return [one for one in records if one.fields], found.heard
     for one in found.drafts:
         # It can also have been the wrong kind: "isso foi uma despesa"
         if one.kind in ("service", "expense"):
@@ -116,8 +146,12 @@ async def _propose_again(
     office: Office,
     today: date,
 ) -> tuple[list[Draft], str]:
-    now = draft.model_dump_json()
-    said = PROPOSE_AGAIN.format(now=now, asked=asked)
+    now = draft.model_dump_json(exclude={"by_hand"})
+    if draft.by_hand and draft.kind in WHAT_IS_NEW and not draft.fields.get("id"):
+        what, tool = WHAT_IS_NEW[draft.kind]
+        said = CREATE.format(what=what, tool=tool, now=now, asked=asked)
+    else:
+        said = PROPOSE_AGAIN.format(now=now, asked=asked)
     reply, _, drafts = await work(
         member, office, [Turn(role="user", text=said)], files, today
     )
