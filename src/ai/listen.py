@@ -12,10 +12,10 @@ from src.ai import calls, capture, prompts
 from src.ai.assistant import Turn, work
 from src.ai.models import File, Reply
 from src.ai.office import Draft, Office, Read
-from src.ai.pages import what_is_open
+from src.ai.pages import GONE, is_about_one, what_is_open
 from src.ai.writer import Writer
 from src.database.models import Capture
-from src.exceptions.errors import ApiError
+from src.exceptions.errors import ApiError, Forbidden, NotFound
 from src.services import credits
 from src.services.access import Member
 
@@ -87,16 +87,25 @@ async def answer(
     files: list[File],
     today: date,
     writer: Writer,
+    about: str = "",
 ) -> Answered:
-    """In a conversation. A photo or an audio is read in the same way as outside of one.
-    Only what is about something that exists, or a question, goes to the assistant."""
+    """In a conversation, which can have begun in a page (`about`). A photo or an audio
+    is read in the same way as outside of one. Only what is about something that exists,
+    or a question, goes to the assistant."""
 
     async def ask(*args, **options) -> Reply:
         return await calls.generate(member, "capture", *args, **options)
 
-    if not files:
-        return Answered(*await work(member, office, turns, files, today, writer))
+    where = await _where(member, about)
+
+    async def talk(words: str, files: list[File]) -> tuple[str, list[str], list[Draft]]:
+        asked = f"{where}\n\nO pedido: {words}" if where else words
+        last = Turn(role="user", text=asked)
+        return await work(member, office, [*turns[:-1], last], files, today, writer)
+
     said = turns[-1].text
+    if not files or is_about_one(about):
+        return Answered(*await talk(said or ONLY_FILES, files))
     note = f"{said}\n\n{prompts.CONTINUES}".strip() if len(turns) > 1 else said
     try:
         found = await capture.read(ask, note, files, office, today)
@@ -111,11 +120,8 @@ async def answer(
         return Answered(drafts=drafts, heard=found.heard)
     # Its own words, when there is nothing else in them
     words = "\n".join(asked if drafts else filter(None, (said, found.heard)))
-    last = Turn(role="user", text=words or ONLY_FILES)
     try:
-        text, used, more = await work(
-            member, office, [*turns[:-1], last], [] if drafts else files, today, writer
-        )
+        text, used, more = await talk(words or ONLY_FILES, [] if drafts else files)
     except ApiError:
         if not drafts:
             raise
@@ -126,6 +132,16 @@ async def answer(
 
 
 ONLY_FILES = "Veja o que está no arquivo anexado."
+
+
+async def _where(member: Member, about: str) -> str:
+    """As it is now, and not when the conversation began."""
+    if not about or about.startswith("new/"):
+        return ""
+    try:
+        return await what_is_open(member, about)
+    except (NotFound, Forbidden):
+        return GONE
 
 
 async def _look_into(

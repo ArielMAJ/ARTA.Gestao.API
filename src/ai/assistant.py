@@ -59,13 +59,24 @@ SHOW = Tool(
 
 async def _tools(member: Member) -> list[Tool]:
     return [
-        Tool(tool.name, tool.description or "", _for_models(tool.input_schema))
+        Tool(
+            tool.name,
+            tool.description or "",
+            _for_models(tool.input_schema, can_replace=tool.name in DRAFTED),
+        )
         for tool in await server.list_tools()
         if is_for(member, tool.name)
     ] + [SHOW]
 
 
-def _for_models(schema: dict[str, Any]) -> dict[str, Any]:
+REPLACES = {
+    "type": "integer",
+    "description": "Only when the person corrects a draft of this conversation that "
+    "still waits: its number. This one, complete, takes its place.",
+}
+
+
+def _for_models(schema: dict[str, Any], can_replace: bool = False) -> dict[str, Any]:
     """Without the references, which not every model follows."""
     definitions = schema.get("$defs", {})
 
@@ -88,6 +99,8 @@ def _for_models(schema: dict[str, Any]) -> dict[str, Any]:
     made = simple(schema)
     # Here the person confirms in the app, and not by a word of the model
     made.get("properties", {}).pop("confirmed", None)
+    if can_replace:
+        made["properties"]["replaces"] = REPLACES
     return made
 
 
@@ -189,6 +202,7 @@ def _draft(
         return "Error: too many drafts. Ask the person to confirm these first."
     given = {k: v for k, v in call.arguments.items() if k != "confirmed"}
     fields = given.pop("values", None) or []
+    replaces = given.pop("replaces", None)
     is_expense = call.name == "create_expense"
     given["kind"] = "expense" if is_expense else "service"
     given["written_total"] = given.pop("amount" if is_expense else "agreed_total", None)
@@ -201,6 +215,7 @@ def _draft(
     if not record:
         return "Error: some fields are wrong. Check their types."
     draft = capture.to_draft(record, office, today)
+    draft.replaces = replaces if isinstance(replaces, int) else None
     drafts.append(draft)
     return json.dumps(
         {"draft": draft.fields, "check": draft.problems, "saved": False},

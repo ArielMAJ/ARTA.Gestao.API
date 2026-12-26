@@ -41,6 +41,9 @@ class Read:
     """How many times the model was asked"""
 
 
+_ONLY_HERE = ("is_bare", "replaces")
+
+
 @dataclass
 class Draft:
     kind: str
@@ -58,11 +61,13 @@ class Draft:
     name: str = ""
     """Of what changes, as people know it"""
 
+    replaces: int | None = None
+    """The number of the one that waited, in the conversation, and that this corrects"""
     is_bare: bool = False
     """A service of which only the price came"""
 
     def as_json(self) -> dict[str, Any]:
-        return {k: v for k, v in self.__dict__.items() if k != "is_bare"}
+        return {k: v for k, v in self.__dict__.items() if k not in _ONLY_HERE}
 
 
 def short(text: str, longest: int) -> str:

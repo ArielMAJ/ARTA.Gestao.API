@@ -10,7 +10,7 @@ from src.ai import assistant, capture, refine, sound
 from src.ai import talk as talking
 from src.ai.listen import adjust, listen
 from src.ai.models import File as MediaFile
-from src.ai.pages import ABOUT
+from src.ai.pages import ABOUT, WHERE
 from src.database.models import Capture
 from src.exceptions.errors import ApiError, NotFound
 from src.mcp_server import oauth
@@ -25,6 +25,7 @@ changes = [Depends(count_change)]
 
 Said = text(capture.MAX_TEXT)
 Words = text(100)
+Name = text(120)
 Files = Annotated[list[UploadFile], File(max_length=4)]
 
 
@@ -69,6 +70,13 @@ def _today(day: date | None) -> date:
     return day if day and abs((day - today).days) <= 1 else today
 
 
+def _waiting(draft: str | None) -> refine.DraftIn | None:
+    try:
+        return refine.DraftIn.model_validate_json(draft) if draft else None
+    except ValidationError:
+        raise ApiError(code="WRONG_INPUT", status=422) from None
+
+
 @router.post("/companies/{company_id}/captures", dependencies=changes)
 async def read(
     member: CurrentMember,
@@ -91,12 +99,8 @@ async def read(
         raise ApiError("There is nothing to read.", code="NOTHING_FOUND", status=422)
     said = note.strip().replace("\0", "")
     if draft:
-        try:
-            waiting = refine.DraftIn.model_validate_json(draft)
-        except ValidationError:
-            raise ApiError(code="WRONG_INPUT", status=422) from None
         kept = await refine.refine(
-            member, waiting, said, media, _today(today), capture_id
+            member, _waiting(draft), said, media, _today(today), capture_id
         )
     elif about:
         kept = await adjust(member, about, said, media, _today(today), capture_id)
@@ -181,6 +185,9 @@ async def say(
     text: Annotated[Said, Form()] = "",
     files: Files = [],  # noqa: B006
     today: Annotated[date | None, Form()] = None,
+    about: Annotated[str, Form(pattern=rf"{WHERE}|^$")] = "",
+    about_name: Annotated[Name, Form()] = "",
+    draft: Annotated[str | None, Form(max_length=refine.MAX_DRAFT)] = None,
 ) -> StreamingResponse:
     """The answer comes while it is written, one event for each piece. The app chooses
     the id of a new conversation, to ask for it later if it was closed meanwhile."""
@@ -188,7 +195,10 @@ async def say(
     media = await _read_files(files)
     if not media and not text:
         raise ApiError(code="WRONG_INPUT", status=422)
-    return await talking.answer(member, chat_id, text, media, _today(today))
+    asked = talking.Asked(
+        text, media, _today(today), about, about_name, _waiting(draft)
+    )
+    return await talking.answer(member, chat_id, asked)
 
 
 # Apps connected by MCP
