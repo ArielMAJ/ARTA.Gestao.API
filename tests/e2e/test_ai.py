@@ -1,4 +1,5 @@
 import json
+from uuid import uuid4
 
 JPEG = ("page.jpg", b"\xff\xd8\xff\xe0" + b"0" * 100, "image/jpeg")
 SERVICE = {
@@ -47,6 +48,23 @@ async def test_photo_to_service_and_how_right_it_was(world, office, client_of):
     assert fields["km"]["corrected"] == 0
     [model] = [m for m in quality.json()["models"] if m["task"] == "capture"][:1]
     assert model["cost_usd"] > 0
+
+
+async def test_a_reading_is_there_later(world, office):
+    world.turn_on("ai-capture")
+    world.will_say({"heard": "Fiz um guincho", "records": [SERVICE]})
+    chosen = str(uuid4())
+    path = f"{office.url}/captures/{chosen}"
+    assert (await office.staff.get(path)).status_code == 404
+    read = (await capture(office.staff, office, capture_id=chosen)).json()
+    assert (read["capture_id"], read["heard"]) == (chosen, "Fiz um guincho")
+    assert (await office.staff.get(path)).json() == read
+    assert (await office.admin.get(path)).status_code == 404
+
+    # Sent twice, it is read once
+    again = await capture(office.staff, office, capture_id=chosen)
+    assert again.json() == read
+    assert len(world.asked) == 1
 
 
 async def test_capture_of_someone_else(world, office):

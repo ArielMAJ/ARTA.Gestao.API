@@ -111,9 +111,8 @@ async def _talk(
             messages.append(Message("tool", result[:MAX_ANSWER], answers=call))
     answer = Answer(text=text.strip(), used=list(dict.fromkeys(used)))
     if drafts:
-        answer.capture_id, answer.drafts = await capture.keep(
-            member, "assistant", drafts
-        )
+        kept = await capture.keep(member, "assistant", drafts)
+        answer.capture_id, answer.drafts = kept.id, kept.drafts
     return answer
 
 

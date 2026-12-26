@@ -140,10 +140,9 @@ async def test_categories_and_words_of_the_company(world, office):
     system = world.asked[0]["messages"][0]["content"]
     assert "XPTO é o nome do depósito." in system
     assert "Limpeza. Quartos: Quartos x Por quarto; Imposto: Imposto%" in system
-    schema = world.asked[0]["response_format"]["json_schema"]["schema"]
-    fields = schema["properties"]["records"]["items"]["properties"]
-    assert fields["f_size"]["enum"] == ["Casa", "Prédio"]
-    assert fields["category"]["enum"] == ["uniforms"]
+    assert "`f_size`: " in system
+    assert "um destes: Casa, Prédio" in system
+    assert "`category` (uniforms)" in system
 
 
 async def test_forms_of_other_companies(make_office):

@@ -7,7 +7,8 @@ from pydantic import Field, TypeAdapter, ValidationError
 
 from src.ai import assistant, capture
 from src.ai.models import File as MediaFile
-from src.exceptions.errors import ApiError
+from src.database.models import Capture
+from src.exceptions.errors import ApiError, NotFound
 from src.mcp_server import oauth
 from src.schemas.fields import Input, Output, text
 from src.services import features
@@ -22,6 +23,12 @@ Files = Annotated[list[UploadFile], File(max_length=4)]
 class CaptureOut(Output):
     capture_id: UUID
     drafts: list[dict]
+    heard: str = ""
+    """What was said in an audio"""
+
+
+def _capture_out(kept: Capture) -> CaptureOut:
+    return CaptureOut(capture_id=kept.id, drafts=kept.drafts, heard=kept.heard)
 
 
 class TurnIn(Input):
@@ -53,16 +60,28 @@ async def read(
     files: Files = [],  # noqa: B006
     note: Annotated[str, Form(max_length=capture.MAX_TEXT)] = "",
     today: Annotated[date | None, Form()] = None,
+    capture_id: Annotated[UUID | None, Form()] = None,
 ) -> CaptureOut:
-    """Reads photos, an audio or a text, and answers with drafts to confirm."""
+    """Reads photos, an audio or a text, and answers with drafts to confirm. With an id
+    chosen by the app, it can ask for them later, if it was closed meanwhile."""
     await features.require(member.email, features.CAPTURE)
+    if capture_id and (known := await capture.find(member, capture_id)):
+        return _capture_out(known)
     media = await _read_files(files)
     if not media and not note.strip():
         raise ApiError("There is nothing to read.", code="NOTHING_FOUND", status=422)
-    capture_id, drafts = await capture.capture(
-        member, note.strip().replace("\0", ""), media, _today(today)
+    kept = await capture.capture(
+        member, note.strip().replace("\0", ""), media, _today(today), capture_id
     )
-    return CaptureOut(capture_id=capture_id, drafts=drafts)
+    return _capture_out(kept)
+
+
+@router.get("/companies/{company_id}/captures/{capture_id}")
+async def read_before(member: CurrentMember, capture_id: UUID) -> CaptureOut:
+    found = await capture.find(member, capture_id)
+    if not found:
+        raise NotFound()
+    return _capture_out(found)
 
 
 @router.post("/companies/{company_id}/assistant", dependencies=changes)
