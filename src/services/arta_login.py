@@ -1,7 +1,7 @@
 """
-Logging in with ARTA, Google or Apple, and connecting them to the account of this
-system, which stays the same. ARTA.SSO does it all: here only passes what the person
-did, and nothing of Google or Apple ever comes here.
+Logging in with ARTA, Google, Apple or GitHub, and connecting them to the account of
+this system, which stays the same. ARTA.SSO does it all: here only passes what the
+person did, and nothing of the others ever comes here.
 """
 
 import time
