@@ -15,6 +15,7 @@ import httpx
 from loguru import logger
 
 from src.ai.models import File
+from src.ai.sound import seconds_of
 from src.config.env import Config
 from src.exceptions.errors import ApiError, Unavailable
 from src.schemas.credits import (
@@ -27,6 +28,7 @@ from src.schemas.credits import (
     OwnRules,
     Support,
 )
+from src.services import limits
 from src.services.access import Member
 from src.services.arta import ask
 from src.utils.rate_limits import consume
@@ -50,9 +52,15 @@ def is_on() -> bool:
     return bool(Config.CREDITS_URL)
 
 
-def action_of(files: list[File], alone: Action) -> Action:
+async def action_of(files: list[File], alone: Action) -> Action:
     kinds = {file.mime.split("/")[0] for file in files}
-    return "photo" if "image" in kinds else "audio" if "audio" in kinds else alone
+    if "image" in kinds:
+        return "photo"
+    if "audio" not in kinds:
+        return alone
+    # The last second isn't counted, as in the clock of who is recording
+    is_short = seconds_of(files) < (await limits.current()).short_audio + 1
+    return "audio" if is_short else "audio_long"
 
 
 def spend(cost_usd: float) -> None:

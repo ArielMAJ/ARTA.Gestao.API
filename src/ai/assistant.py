@@ -93,7 +93,7 @@ def _for_models(schema: dict[str, Any]) -> dict[str, Any]:
 async def talk(
     member: Member, turns: list[Turn], files: list[File], today: date
 ) -> Answer:
-    async with credits.paid(member, credits.action_of(files, alone="question")):
+    async with credits.paid(member, await credits.action_of(files, alone="question")):
         office = await capture.office_of(member)
         text, used, drafts = await work(member, office, turns, files, today)
     answer = Answer(text=text, used=used)

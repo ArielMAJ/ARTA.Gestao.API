@@ -3,7 +3,7 @@
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, Depends, Query
 
 from src.schemas.accounts import (
     AdminCompany,
@@ -11,8 +11,9 @@ from src.schemas.accounts import (
     FeatureOut,
     RulesIn,
 )
-from src.services import admin, features
-from src.services.access import Admin
+from src.schemas.limits import Limits
+from src.services import admin, features, limits
+from src.services.access import Admin, count_change
 
 router = APIRouter(prefix="/admin", tags=["Admin"])
 
@@ -39,6 +40,16 @@ async def companies(
 @router.put("/companies/{company_id}", status_code=204)
 async def change_company(_: Admin, company_id: UUID, new: AdminCompanyChange) -> None:
     await admin.change_company(company_id, new)
+
+
+@router.get("/limits")
+async def get_limits(_: Admin) -> Limits:
+    return await limits.current()
+
+
+@router.put("/limits", dependencies=[Depends(count_change)])
+async def change_limits(user: Admin, new: Limits) -> Limits:
+    return await limits.change(new, user.id)
 
 
 @router.get("/features")

@@ -6,6 +6,7 @@ import pytest
 from src.config.env import Config
 from src.services import arta
 from tests.e2e.test_ai import SERVICE, capture
+from tests.unit.test_sound import wav
 
 HAS = {
     "credits": 10,
@@ -103,14 +104,15 @@ async def test_a_photo_is_paid_before_and_its_cost_is_written(world, office, cre
 async def test_each_kind_of_use(world, office, credits):
     world.will_say({"records": [SERVICE]})
     await capture(office.staff, office, files=(), note="guincho 340 km")
-    audio = ("a.ogg", b"OggS" + b"0" * 60, "audio/ogg")
-    world.will_say({"records": [SERVICE]})
-    await capture(office.staff, office, files=(audio,))
+    for seconds in (15, 16, 90):
+        audio = ("a.wav", wav(seconds), "audio/wav")
+        world.will_say({"records": [SERVICE]})
+        await capture(office.staff, office, files=(audio,))
     world.will_say("Foram dois.")
     turns = json.dumps([{"role": "user", "text": "quantos?"}])
     await office.staff.post(f"{office.url}/assistant", data={"turns": turns})
     actions = [body["action"] for _, _, body in credits.asked if "action" in body]
-    assert actions == ["text", "audio", "question"]
+    assert actions == ["text", "audio", "audio_long", "audio_long", "question"]
 
 
 async def test_what_did_not_work_costs_nothing(world, office, credits):
@@ -165,7 +167,8 @@ async def test_what_is_ready_is_not_lost_with_its_cost(world, office, credits):
 async def test_what_the_company_sees(office, credits, make_office):
     seen = (await office.staff.get(f"{office.url}/credits")).json()
     assert (seen["credits"], seen["allowance_left"]) == (10, 2)
-    assert seen["prices"] == {"photo": 2, "audio": 1, "text": 1, "question": 1}
+    one = {"audio": 1, "audio_long": 1, "text": 1, "question": 1}
+    assert seen["prices"] == {"photo": 2, **one}
     assert seen["support"]["email"] == "help@example.com"
     assert "own_rules" not in seen
     history = f"{office.url}/credits/history"

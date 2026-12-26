@@ -2,8 +2,10 @@ from datetime import date, datetime
 from uuid import UUID
 
 from sqlalchemy import (
+    JSON,
     CheckConstraint,
     ForeignKey,
+    Identity,
     Index,
     String,
     UniqueConstraint,
@@ -101,3 +103,14 @@ class PlatformVisit(Base):
     )
     person_id: Mapped[int] = mapped_column(ForeignKey("people.id"), primary_key=True)
     day: Mapped[date] = mapped_column(primary_key=True)
+
+
+class PlatformLimits(Base):
+    """The last line is the one that is used."""
+
+    __tablename__ = "platform_limits"
+
+    id: Mapped[int] = mapped_column(Identity(), primary_key=True)
+    values: Mapped[dict] = mapped_column(JSON)
+    changed_by: Mapped[int] = mapped_column(ForeignKey("people.id"))
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now())
