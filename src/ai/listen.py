@@ -11,10 +11,10 @@ from src.ai import calls, capture
 from src.ai.assistant import Turn, work
 from src.ai.models import File, Reply
 from src.ai.office import Draft, Office
+from src.ai.pages import what_is_open
 from src.database.models import Capture
-from src.exceptions.errors import ApiError, Forbidden
-from src.schemas.history import Module
-from src.services import business, credits
+from src.exceptions.errors import ApiError
+from src.services import credits
 from src.services.access import Member
 
 
@@ -52,20 +52,10 @@ async def adjust(
     today: date,
     capture_id: UUID | None = None,
 ) -> Capture:
-    """What someone asks to change in the service or expense that is open. `about` is
-    its address: `services/{id}`."""
-    module, own = about.split("/")
-    if module == Module.SERVICES:
-        found = await business.service(member, UUID(own))
-    else:
-        found = await business.expense(member, UUID(own))
-    if not found.can_edit:
-        raise Forbidden()
-    whole = found.model_dump_json(exclude={"lines", "shared_with"})
-    said = (
-        f"Estou com este registro aberto ({module}), e o pedido é só sobre ele:\n"
-        f"{whole}\n\nO pedido: {text or 'está no arquivo anexado.'}"
-    )
+    """What someone asks in the page that is open, of which `about` is the address:
+    `services/{id}`, `team`..."""
+    said = await what_is_open(member, about)
+    said += f"\n\nO pedido: {text or 'está no arquivo anexado.'}"
     async with credits.paid(member, await credits.action_of(files, alone="text")):
         office = await capture.office_of(member)
         reply, _, drafts = await work(

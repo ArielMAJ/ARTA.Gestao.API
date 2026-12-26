@@ -82,3 +82,40 @@ async def test_strange_values_do_not_break_it(world, office):
     world.will_say({"records": [SERVICE]})
     sent = {"kind": "service", "fields": {**strange, "agreed_total": "NaN"}}
     assert (await refine(office.admin, office, sent, "oi")).status_code == 200
+
+
+async def test_a_form_is_filled_in_from_what_was_said(world, office):
+    world.will_say({"records": [SERVICE]})
+    begun = {
+        "form_id": office.forms["Guincho"],
+        "status": "done",
+        "values": {"km": "12"},
+    }
+    sent = {"kind": "service", "fields": begun, "by_hand": True}
+    read = await refine(office.staff, office, sent, "o guincho de hoje")
+    [draft] = read.json()["drafts"]
+    assert float(draft["fields"]["values"]["km"]) == 340
+    # It isn't a change of something that was already read
+    assert draft["changes"] == []
+    said = json.dumps(world.asked[0], ensure_ascii=False)
+    assert "preenchendo" in said and "o guincho de hoje" in said
+
+    # Also with nothing written yet, and when there are two
+    spent = {"kind": "expense", "category": "fuel", "written_total": 50}
+    world.will_say({"records": [spent, {**spent, "written_total": 70}]})
+    sent = {"kind": "expense", "fields": {}, "by_hand": True}
+    read = await refine(office.staff, office, sent, "dois abastecimentos")
+    amounts = [one["fields"]["amount"] for one in read.json()["drafts"]]
+    assert [float(one) for one in amounts] == [50, 70]
+
+
+async def test_a_payer_is_filled_in(world, office):
+    given = {"name": "Seguradora Sul", "contact": "75 99999-0000"}
+    world.will_say("", calls=[("save_partner", given)])
+    world.will_say("Pronto.")
+    sent = {"kind": "partner", "fields": {"name": "Sul"}, "by_hand": True}
+    read = await refine(office.admin, office, sent, "seguradora, 75 99999-0000")
+    [draft] = read.json()["drafts"]
+    assert draft["kind"] == "partner" and "id" not in draft["fields"]
+    assert draft["fields"]["contact"] == "75 99999-0000"
+    assert "cadastrar um pagador" in json.dumps(world.asked[0], ensure_ascii=False)

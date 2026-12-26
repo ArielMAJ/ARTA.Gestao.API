@@ -289,11 +289,56 @@ async def test_adjusting_what_is_open(world, office):
     for who, what, status in (
         (office.staff, about, 404),
         (office.admin, "team/1", 422),
+        (office.admin, "partners/new", 422),
+        (office.admin, "settings", 422),
+        (office.admin, "team\n", 422),
         (office.admin, "services/../team", 422),
     ):
         refused = await capture(who, office, files=(), note=note, about=what)
         assert refused.status_code == status
     assert len(world.asked) == 2
+
+
+async def test_every_page_can_ask(world, office, make_office):
+    """What each one says, and who can."""
+    partner = (
+        await office.admin.post(
+            f"{office.url}/partners", json={"name": "Seguros Norte {x}"}
+        )
+    ).json()
+    everyone, managers, admins = "admin manager staff", "admin manager", "admin"
+    for about, known, who in (
+        (f"partners/{partner['id']}", "Seguros Norte {x}", managers),
+        (f"forms/{office.forms['Guincho']}", "Guincho", admins),
+        ("services", "lista de serviços", everyone),
+        ("expenses", "lista de despesas", everyone),
+        ("partners", "lista de pagadores", managers),
+        ("categories", "categorias de despesa", admins),
+        ("vocabulary", "vocabulário", admins),
+        ("company", "dados da empresa", admins),
+        ("team", "equipe", managers),
+        ("history", "histórico", admins),
+    ):
+        for role in everyone.split():
+            world.asked.clear()
+            world.will_say("Qual deles?")
+            client = getattr(office, role)
+            read = await capture(client, office, files=(), note="muda", about=about)
+            if role in who.split():
+                assert read.status_code == 200, (about, role, read.text)
+                said = json.dumps(world.asked[0]["messages"][-1], ensure_ascii=False)
+                assert known in said and "muda" in said, about
+                assert [one["kind"] for one in read.json()["drafts"]] == ["reply"]
+            else:
+                assert read.status_code == 403, (about, role)
+                assert not world.asked
+                world.answers.pop()
+
+    # What is of another company isn't there
+    other = await make_office()
+    for about in (f"partners/{partner['id']}", f"forms/{office.forms['Guincho']}"):
+        lost = await capture(other.admin, other, files=(), note="muda", about=about)
+        assert lost.status_code == 404
 
 
 async def test_finds_what_is_described(make_office, world, nobody):
