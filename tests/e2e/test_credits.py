@@ -63,6 +63,12 @@ class FakeCredits:
         if path == "/owners/search":
             found = [{**HAS, "id": one["id"]} for one in body["owners"]]
             return httpx.Response(200, json=found)
+        if path.endswith("/usage"):
+            line = {"day": "2026-12-02", "action": "audio", "uses": 1, "credits": 40}
+            photo = {**line, "action": "photo", "uses": 2, "credits": 165}
+            return httpx.Response(
+                200, json=[line, photo, {**line, "day": "2026-12-05"}]
+            )
         if path.endswith("/history"):
             line = {"action": "photo", "created_at": "2026-12-25T12:00:00"}
             used = {"id": 2, "amount": -1, "allowance": 1, "reason": "use"}
@@ -276,3 +282,21 @@ async def test_what_is_sent_together_is_read_together(world, office, credits):
     assert credits.steps == ["charge", "cost"] and len(world.asked) == 1
     said = json.dumps(world.asked[0]["messages"][-1], ensure_ascii=False)
     assert "foi ontem" in said and "conjunto" in said
+
+
+async def test_what_the_company_used_in_a_month(office, credits, make_office):
+    path = f"{office.url}/credits/usage"
+    seen = (await office.staff.get(path, params={"month": "2026-12"})).json()
+    assert (seen["credits"], seen["uses"]) == (245, 4)
+    assert [(one["action"], one["credits"]) for one in seen["by_action"]] == [
+        ("photo", 165),
+        ("audio", 80),
+    ]
+    assert [(one["day"], one["credits"], one["uses"]) for one in seen["by_day"]] == [
+        ("2026-12-02", 205, 3),
+        ("2026-12-05", 40, 1),
+    ]
+    assert (await office.staff.get(path, params={"month": "12"})).status_code == 422
+    other = await make_office()
+    refused = await other.admin.get(path, params={"month": "2026-12"})
+    assert refused.status_code == 404

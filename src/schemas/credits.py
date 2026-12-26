@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import date, datetime
 from typing import Annotated, Literal
 
 from pydantic import Field
@@ -35,6 +35,29 @@ class CreditsOut(Output):
     currency: str | None = None
     """When each credit is a cent of it"""
     support: Support
+
+
+class Used(Output):
+    credits: int = 0
+    uses: int = 0
+
+
+class UsedByAction(Used):
+    action: str
+
+
+class UsedByDay(Used):
+    day: date
+
+
+class UsageOut(Used):
+    """Of a company in a month"""
+
+    month: str
+    by_action: list[UsedByAction]
+    """The largest first"""
+    by_day: list[UsedByDay]
+    """Only the ones with something"""
 
 
 class CreditLine(Output):

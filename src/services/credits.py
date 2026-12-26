@@ -27,6 +27,9 @@ from src.schemas.credits import (
     CreditsOut,
     OwnRules,
     Support,
+    UsageOut,
+    UsedByAction,
+    UsedByDay,
 )
 from src.services import limits
 from src.services.access import Member
@@ -169,6 +172,22 @@ async def history(
         )
         for line in lines
     ]
+
+
+async def usage(company_id: UUID, month: str) -> UsageOut:
+    lines = await _manage("GET", f"/owners/{company_id}/usage", params={"month": month})
+    actions: dict[str, UsedByAction] = {}
+    days: dict[str, UsedByDay] = {}
+    whole = UsageOut(month=month, by_action=[], by_day=[])
+    for line in lines:
+        action = actions.setdefault(line["action"], UsedByAction(action=line["action"]))
+        day = days.setdefault(line["day"], UsedByDay(day=line["day"]))
+        for one in (whole, action, day):
+            one.credits += line["credits"]
+            one.uses += line["uses"]
+    whole.by_action = sorted(actions.values(), key=lambda one: -one.credits)
+    whole.by_day = sorted(days.values(), key=lambda one: one.day)
+    return whole
 
 
 async def for_admin(company_id: UUID, person_id: int) -> AdminCreditsOut:
