@@ -21,11 +21,21 @@ async def test_the_types_of_login(client_of, world):
     nobody = client_of(None)
     arta = {"authorize_url": "https://sso.test/oauth/authorize", "client_id": "gestao"}
     google = {"authorize_url": "https://sso.test/external/google", "client_id": "x"}
+    github = {**google, "authorize_url": "https://sso.test/external/github"}
     world.sso["/auth/methods"] = ok(
-        methods=["password", "arta", "google"], arta=arta, google=google
+        methods=["password", "arta", "google", "github"],
+        arta=arta,
+        google=google,
+        github=github,
     )
     found = (await nobody.get("/auth/methods")).json()
-    assert found == {"password": True, "arta": arta, "google": google, "apple": None}
+    assert found == {
+        "password": True,
+        "arta": arta,
+        "google": google,
+        "apple": None,
+        "github": github,
+    }
     # Everyone who opens the page asks for it, and ARTA.SSO only hears it once
     await nobody.get("/auth/methods")
     assert len(world.sent_to_sso) == 1
@@ -40,6 +50,7 @@ async def test_the_page_of_the_login_opens_without_arta(client_of, world, answer
         "arta": None,
         "google": None,
         "apple": None,
+        "github": None,
     }
 
 
@@ -99,7 +110,7 @@ async def test_connects_only_the_account_that_is_logged_in(client_of, world):
 async def test_what_is_connected(client_of, world):
     nobody, client = client_of(None), client_of(world.add())
     world.sso["/auth/external"] = ok(
-        providers=["arta", "github", "google"], has_password=False
+        providers=["arta", "facebook", "google"], has_password=False
     )
     assert (await nobody.get("/auth/arta")).status_code == 401
     found = (await client.get("/auth/arta")).json()
@@ -154,3 +165,33 @@ async def test_what_can_go_wrong(client_of, world, answer, status, code):
 async def test_what_is_refused_before_asking(client_of, world, given):
     assert (await client_of(None).post("/auth/arta", json=given)).status_code == 422
     assert not world.sent_to_sso
+
+
+@pytest.mark.parametrize("is_sent", [True, False, None])
+async def test_a_new_account_says_if_the_email_went(client_of, world, is_sent):
+    nobody = client_of(None)
+    world.sso["/user/register"] = ok(is_email_sent=is_sent)
+    world.sso["/auth/token"] = ok(**LOGIN)
+    new = {"name": "Ana Souza", "email": "ana@example.com", "password": "uma-Senha-9x"}
+    answer = (await nobody.post("/auth/register", json=new)).json()
+    assert (answer["access_token"], answer["is_email_sent"]) == ("token-new", is_sent)
+    world.sso[OPEN] = ok(missing="account", ticket=TICKET, email="ana@example.com")
+    world.sso[CREATE] = ok(**LOGIN, is_email_sent=is_sent)
+    answer = (await nobody.post("/auth/arta", json=GIVEN)).json()
+    assert (answer["access_token"], answer["is_email_sent"]) == ("token-new", is_sent)
+
+
+@pytest.mark.parametrize(
+    ("type", "code"),
+    [("email_not_sent", "EMAIL_NOT_SENT"), ("x", "SSO_UNAVAILABLE")],
+)
+async def test_an_email_that_fails_isnt_a_problem_of_the_login(
+    client_of, world, type, code
+):
+    world.turn_on("emails")
+    person = world.add(confirmed=False)
+    for path in ("/auth/email-confirmation", "/auth/password-reset"):
+        world.sso[path] = refused(503, type)
+        failed = await client_of(person).post(path, json={"email": person["email"]})
+        assert failed.status_code == 503
+        assert failed.json()["error"]["code"] == code

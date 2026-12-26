@@ -51,8 +51,11 @@ async def register(
 ) -> TokenOut:
     await consume("register", address)
     send_email = await features.has(new.email, features.EMAILS)
-    await sso.register(new.name, new.email, new.password, language, send_email)
-    return await sso.log_in(new.email, new.password)
+    is_sent = await sso.register(
+        new.name, new.email, new.password, language, send_email
+    )
+    login = await sso.log_in(new.email, new.password)
+    return login.model_copy(update={"is_email_sent": is_sent})
 
 
 @router.post("/email-confirmation", status_code=204)
@@ -104,8 +107,8 @@ async def open_with_arta(
     authorization: Authorization = "",
 ) -> ArtaAnswer:
     """
-    Logs in with ARTA, Google or Apple, and creates the account of here in the first
-    time. With a login, connects the other account to it.
+    Logs in with ARTA, Google, Apple or GitHub, and creates the account of here in the
+    first time. With a login, connects the other account to it.
     """
     await consume("login-address", address)
     if authorization:
@@ -116,7 +119,7 @@ async def open_with_arta(
     await consume("register", address)
     send_email = await features.has(answer.email or "", features.EMAILS)
     login = await arta_login.create(answer.ticket, send_email)
-    return ArtaAnswer(access_token=login.access_token, expires_at=login.expires_at)
+    return ArtaAnswer(**login.model_dump())
 
 
 @router.post("/arta/connect")

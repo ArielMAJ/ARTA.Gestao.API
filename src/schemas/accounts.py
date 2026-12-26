@@ -51,9 +51,11 @@ class NewPasswordIn(TokenIn):
 class TokenOut(Output):
     access_token: str
     expires_at: datetime
+    is_email_sent: bool | None = None
+    """Of a new account: false when the link to confirm it couldn't be sent"""
 
 
-Provider = Literal["google", "apple", "arta"]
+Provider = Literal["google", "apple", "github", "arta"]
 """Accounts of somewhere else that open the ones of here"""
 
 
@@ -68,6 +70,7 @@ class LoginMethods(Output):
     password: bool
     google: ArtaLogin | None = None
     apple: ArtaLogin | None = None
+    github: ArtaLogin | None = None
     arta: ArtaLogin | None = None
     """Where to send the person, in each one"""
 
@@ -92,6 +95,7 @@ class ArtaAnswer(Output):
     missing: str | None = None
     ticket: str | None = None
     email: str | None = None
+    is_email_sent: bool | None = None
 
 
 class ConnectedLogins(Output):

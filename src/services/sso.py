@@ -81,7 +81,8 @@ async def log_out(authorization: str) -> None:
 
 async def register(
     name: str, email: str, password: str, language: str, send_email: bool
-) -> None:
+) -> bool | None:
+    """If the email to confirm it went out, or None when there was none to send."""
     response = await _sso(
         "POST",
         "/user/register",
@@ -97,6 +98,7 @@ async def register(
         raise ApiError("There is an account with this email.", code="EMAIL_IN_USE")
     _refuse_password(response)
     _expect(response, "/user/register")
+    return response.json().get("is_email_sent")
 
 
 async def send_confirmation(authorization: str, language: str) -> None:
@@ -175,6 +177,8 @@ def _expect(response: httpx.Response, path: str) -> None:
     if response.status_code == 429:
         raise TooMany(int(response.headers.get("Retry-After", 60)))
     logger.error(f"ARTA.SSO {path} answered {response.status_code}")
+    if _problem(response).get("type") == "email_not_sent":
+        raise Unavailable(code="EMAIL_NOT_SENT")
     raise Unavailable(code="SSO_UNAVAILABLE")
 
 
