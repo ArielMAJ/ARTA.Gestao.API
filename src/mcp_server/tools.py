@@ -209,10 +209,16 @@ def add_tools(mcp: MCPServer) -> None:
         end: Day | None = None,
         status: ServiceStatus | None = None,
         partner: Partner = "",
+        min_total: float | None = None,
+        max_total: float | None = None,
         offset: Annotated[int, Field(ge=0)] = 0,
     ) -> dict[str, Any]:
-        """Services, newest first, 50 at a time, with how many there are and their total.
-        `search` looks in everything that was written in them. Status `done` still has to be billed, and `billed` waits for payment."""
+        """Services, newest first, 50 at a time, with how many there are, their total and
+        the link of each one. `search` finds the ones that have all of its words, in any
+        order and without accents: customer, vehicle, colour, plate, places, type, who
+        pays, notes or the total. To find one that someone describes, use the words that
+        tell it from the others, and fewer of them if nothing comes. Status `done` still
+        has to be billed, and `billed` waits for payment."""
         async with _member() as (member, _):
             partner_id = await _partner(member, partner) if partner else None
             page = await business.services(
@@ -223,8 +229,10 @@ def add_tools(mcp: MCPServer) -> None:
                 end=end,
                 status=status,
                 partner_id=partner_id,
+                low=None if min_total is None else _decimal(min_total),
+                high=None if max_total is None else _decimal(max_total),
             )
-            return page.model_dump(mode="json")
+            return _with_links("services", page)
 
     @mcp.tool(title="Tipos de serviço da empresa", annotations=LOOKS)
     async def describe_company() -> dict[str, Any]:
@@ -263,6 +271,7 @@ def add_tools(mcp: MCPServer) -> None:
             return [
                 {
                     "name": partner.name,
+                    "link": _link("partners", partner.id),
                     "contact": partner.contact,
                     "notes": partner.notes,
                     "rates": {
@@ -341,9 +350,13 @@ def add_tools(mcp: MCPServer) -> None:
         end: Day | None = None,
         category: Category | None = None,
         paid: bool | None = None,
+        min_amount: float | None = None,
+        max_amount: float | None = None,
         offset: Annotated[int, Field(ge=0)] = 0,
     ) -> dict[str, Any]:
-        """What the company spent, newest first, 50 at a time, with the total."""
+        """What the company spent, newest first, 50 at a time, with the total and the link
+        of each one. `search` finds the ones that have all of its words, in any order: the
+        supplier, what it was, the category or the amount."""
         async with _member() as (member, _):
             page = await business.expenses(
                 member,
@@ -353,8 +366,10 @@ def add_tools(mcp: MCPServer) -> None:
                 end=end,
                 category=category,
                 paid=paid,
+                low=None if min_amount is None else _decimal(min_amount),
+                high=None if max_amount is None else _decimal(max_amount),
             )
-            return page.model_dump(mode="json")
+            return _with_links("expenses", page)
 
     @mcp.tool(title="Registrar despesa", annotations=ADDS)
     async def create_expense(
@@ -400,7 +415,17 @@ def add_tools(mcp: MCPServer) -> None:
         )
 
 
-def _link(page: str, item_id: UUID) -> str:
+def _with_links(kind: str, page: BaseModel) -> dict[str, Any]:
+    """Without what only the app needs, so that a page fits in what a model reads."""
+    found = page.model_dump(mode="json")
+    for one in found["items"]:
+        one["link"] = _link(kind, one["id"])
+        for name in ("lines", "created_by", "can_edit", "created_at"):
+            one.pop(name, None)
+    return found
+
+
+def _link(page: str, item_id: UUID | str) -> str:
     return f"{Config.APP_URL}/{page}/{item_id}"
 
 

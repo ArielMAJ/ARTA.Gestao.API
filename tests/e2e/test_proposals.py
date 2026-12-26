@@ -294,3 +294,53 @@ async def test_adjusting_what_is_open(world, office):
         refused = await capture(who, office, files=(), note=note, about=what)
         assert refused.status_code == status
     assert len(world.asked) == 2
+
+
+async def test_finds_what_is_described(make_office, world, nobody):
+    office, other = await make_office(), await make_office()
+    car = {"vehicle_model": "Gol", "vehicle_color": "Prata", "origin": "Mutuípe"}
+    made = await office.service(customer_name="Antônio Guimarães", **car)
+    await office.service(vehicle_model="Onix", customer_name="Pedro", km=90)
+    await other.service(**car)
+    path = f"{office.url}/services"
+    for search, count in (
+        ("prata gol", 1),
+        ("antonio mutuipe", 1),
+        ("GUIMARÃES guincho", 1),
+        ("gol pedro", 0),
+        ("guincho", 2),
+        ("384,00", 0),
+        (f"{float(made['total']):.2f}".replace(".", ","), 1),
+        ("100%", 0),
+    ):
+        found = await office.admin.get(path, params={"search": search})
+        assert found.json()["count"] == count, search
+
+    spent = {"date": "2026-12-01", "amount": 850, "supplier": "Posto São João"}
+    expenses = f"{office.url}/expenses"
+    await office.admin.post(expenses, json={"category": "fuel", **spent})
+    for search, count in (("combustivel sao joao", 1), ("850", 1), ("pedagio", 0)):
+        found = await office.admin.get(expenses, params={"search": search})
+        assert found.json()["count"] == count, search
+
+    # By MCP, with the link
+    key = await key_of(office.admin, office)
+    found = await call(nobody, key, "search_services", search="gol", max_total=1000)
+    [one] = found["structuredContent"]["items"]
+    assert one["link"] == f"http://localhost:5173/services/{made['id']}"
+
+    # In the app, as a card that opens it
+    world.will_say("", calls=[("search_services", {"search": "gol prata"})])
+    world.will_say("", calls=[("show_found", {"kind": "service", "ids": [made["id"]]})])
+    world.will_say("Encontrei 1 serviço.")
+    answer = (await ask(office.admin, office, "cadê o Gol prata?")).json()
+    assert answer["text"] == "Encontrei 1 serviço."
+    [card] = answer["drafts"]
+    assert (card["kind"], card["fields"]["id"]) == ("found", made["id"])
+    assert card["fields"]["status"] == "done"
+
+    # Nothing of who can't see it
+    world.will_say("", calls=[("show_found", {"kind": "service", "ids": [made["id"]]})])
+    world.will_say("Nada.")
+    answer = (await ask(office.staff, office, "cadê o Gol prata?")).json()
+    assert answer["drafts"] == []

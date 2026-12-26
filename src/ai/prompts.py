@@ -66,7 +66,7 @@ REQUEST = """\
 
 
 Se a pessoa pedir algo sobre o que já existe (mudar, corrigir, marcar como pago, excluir, \
-restaurar), perguntar algo, convidar alguém, renomear, ou criar um tipo de serviço com preço \
+restaurar), procurar ou perguntar algo, convidar alguém, renomear, ou criar um tipo de serviço com preço \
 por unidade (por km, por hora), use um registro com `kind` "request" e o pedido inteiro em \
 `description`, com as palavras dela. Pedidos diferentes são registros diferentes. O que é \
 novo e aconteceu continua sendo service ou expense."""
@@ -93,6 +93,9 @@ foi salvo.
 - Para alterar, marcar como pago, excluir, restaurar, cadastrar pagador, tipo de serviço \
 ou categoria, ou convidar alguém, use a ferramenta de cada um. Procure antes o que já \
 existe, para ter o id certo. Se mais de um combina com o pedido, diga quais são e pergunte.
+- Quando a pessoa procura ou descreve algo ("aquele guincho do Gol prata em novembro"), \
+busque com as palavras que o diferenciam e com o período, tente com menos palavras se nada \
+vier, e use show_found com o que corresponde. Se nada corresponde, diga o que foi buscado.
 - Se uma ferramenta diz que a pessoa não pode, explique que é preciso pedir a um \
 administrador da empresa.
 - Se faltar algo que muda o valor, pergunte uma coisa só.

@@ -12,9 +12,10 @@ from uuid import UUID
 from mcp.server.mcpserver.exceptions import ToolError
 from pydantic import BaseModel
 
-from src.ai import calls, capture, prompts
+from src.ai import calls, capture, prompts, proposals
 from src.ai.models import File, Message, Tool, ToolCall
 from src.ai.reading import PREFIX, to_record
+from src.exceptions.errors import ApiError
 from src.mcp_server.server import server
 from src.mcp_server.tools import DRAFTED, acting_as, is_for
 from src.services import credits
@@ -38,12 +39,29 @@ class Answer(BaseModel):
     drafts: list[dict[str, Any]] = []
 
 
+SHOW = Tool(
+    "show_found",
+    "Shows to the person, as cards that open each one, the services, expenses or "
+    "payers that they were looking for. Use the ids of the searches, only of what "
+    "answers them, at most 10. Then say in one sentence what was found.",
+    {
+        "type": "object",
+        "properties": {
+            "kind": {"type": "string", "enum": list(proposals.SHOWN)},
+            "ids": {"type": "array", "items": {"type": "string"}},
+        },
+        "required": ["kind", "ids"],
+    },
+)
+"""Only here: other apps have the links"""
+
+
 async def _tools(member: Member) -> list[Tool]:
     return [
         Tool(tool.name, tool.description or "", _for_models(tool.input_schema))
         for tool in await server.list_tools()
         if is_for(member, tool.name)
-    ]
+    ] + [SHOW]
 
 
 def _for_models(schema: dict[str, Any]) -> dict[str, Any]:
@@ -115,6 +133,8 @@ async def work(
         for call in reply.calls:
             if call.name not in offered:
                 result = "Error: there is no tool with this name."
+            elif call.name == SHOW.name:
+                result = await _show(member, call, drafts)
             elif call.name in DRAFTED:
                 result = _draft(office, call, drafts, today)
             else:
@@ -122,6 +142,17 @@ async def work(
             used.append(call.name)
             messages.append(Message("tool", result[:MAX_ANSWER], answers=call))
     return text.strip(), list(dict.fromkeys(used)), drafts
+
+
+async def _show(member: Member, call: ToolCall, drafts: list[capture.Draft]) -> str:
+    try:
+        found = await proposals.found(
+            member, call.arguments["kind"], call.arguments["ids"]
+        )
+    except (ApiError, KeyError, TypeError, ValueError):
+        return "Error: use `kind` and the `ids` that a search gave."
+    drafts += found
+    return json.dumps({"shown": len(found)})
 
 
 async def _run(member: Member, call: ToolCall, drafts: list[capture.Draft]) -> str:

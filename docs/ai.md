@@ -48,7 +48,7 @@ The tools are the same for the assistant of the app and for others: `/mcp` is a
 | Tool | |
 |---|---|
 | `get_overview` | The month: what came in, went out and is waiting |
-| `search_services`, `search_expenses` | With the same limits of the app |
+| `search_services`, `search_expenses` | By any of the words in them, in any order and without accents, with the link of each one |
 | `describe_company` | Its forms, how prices are made, its categories |
 | `list_partners` | Who pays, and the agreed prices |
 | `quote_service` | How much a service would be. The model doesn't do sums |
@@ -65,6 +65,9 @@ Nothing is saved without a yes. `ai/proposals.py` makes each change into a draft
   person confirms it, corrects it or leaves it out, and the app saves it as any other change.
 - **By MCP** the first call only answers what would be saved. It is saved with `confirmed`, after the person agreed. For
   who has access there is no `confirmed`: the answer is a link to the card in the app.
+
+What someone describes and wants to find shows in the app as cards that open it (`show_found`, only of the assistant), and
+by MCP comes with its link.
 
 An audio can have everything at once. What happened is read directly, and what is about something that exists already
 (`request`) goes to the assistant, which looks for it. Each one can only propose what its person can do, and this is
