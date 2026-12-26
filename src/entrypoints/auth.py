@@ -2,7 +2,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, Request
 
-from src.exceptions.errors import Unavailable
+from src.exceptions.errors import ApiError, Unavailable
 from src.schemas.accounts import (
     ArtaAnswer,
     ArtaCodeIn,
@@ -55,7 +55,15 @@ async def register(
     is_sent = await sso.register(
         new.name, new.email, new.password, language, send_email
     )
-    login = await sso.log_in(new.email, new.password)
+    try:
+        login = await sso.log_in(new.email, new.password)
+    except ApiError as error:
+        # Creating it again would only say that there is already one with this email
+        raise ApiError(
+            "The account was created. Log in to it.",
+            code="ACCOUNT_CREATED",
+            status=503,
+        ) from error
     return login.model_copy(update={"is_email_sent": is_sent})
 
 

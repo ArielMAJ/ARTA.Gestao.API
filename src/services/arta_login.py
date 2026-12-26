@@ -22,7 +22,7 @@ from src.schemas.accounts import (
     TokenOut,
 )
 from src.services import features
-from src.services.sso import _expect, _problem, _sso
+from src.services.sso import _expect, _problem, _sso, explain_refusal
 
 REMEMBER_SECONDS = 60
 PROVIDERS: tuple[str, ...] = get_args(Provider)
@@ -30,6 +30,10 @@ RETURN_PAGE = "/login/arta"
 """Of the app. The same address is in the panel of ARTA.SSO"""
 
 _methods: tuple[float, LoginMethods] | None = None
+
+
+# A state that is not known yet is ignored
+_CLOSED = ("list", "nobody", "full")
 
 
 def forget_methods() -> None:
@@ -50,6 +54,9 @@ async def methods() -> LoginMethods:
         places = {name: answer.get(name) for name in PROVIDERS}
         found = LoginMethods(
             password="password" in answer["methods"],
+            registration=who
+            if (who := answer.get("registration")) in _CLOSED
+            else None,
             **{name: ArtaLogin(**place) for name, place in places.items() if place},
         )
     except (Unavailable, httpx.HTTPError, KeyError, TypeError, ValueError) as error:
@@ -135,6 +142,7 @@ async def disconnect(provider: str, authorization: str) -> None:
 async def _ask(what: str, body: dict, authorization: str = "") -> dict:
     path = f"/auth/external/{what}"
     response = await _sso("POST", path, authorization=authorization, json=body)
+    explain_refusal(response)
     match response.status_code, _problem(response).get("type"):
         case 401, _ if "email_code" in body:
             raise ApiError("Wrong code.", code="WRONG_CODE", status=401)
