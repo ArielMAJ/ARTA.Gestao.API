@@ -21,11 +21,21 @@ async def test_the_types_of_login(client_of, world):
     nobody = client_of(None)
     arta = {"authorize_url": "https://sso.test/oauth/authorize", "client_id": "gestao"}
     google = {"authorize_url": "https://sso.test/external/google", "client_id": "x"}
+    github = {**google, "authorize_url": "https://sso.test/external/github"}
     world.sso["/auth/methods"] = ok(
-        methods=["password", "arta", "google"], arta=arta, google=google
+        methods=["password", "arta", "google", "github"],
+        arta=arta,
+        google=google,
+        github=github,
     )
     found = (await nobody.get("/auth/methods")).json()
-    assert found == {"password": True, "arta": arta, "google": google, "apple": None}
+    assert found == {
+        "password": True,
+        "arta": arta,
+        "google": google,
+        "apple": None,
+        "github": github,
+    }
     # Everyone who opens the page asks for it, and ARTA.SSO only hears it once
     await nobody.get("/auth/methods")
     assert len(world.sent_to_sso) == 1
@@ -40,6 +50,7 @@ async def test_the_page_of_the_login_opens_without_arta(client_of, world, answer
         "arta": None,
         "google": None,
         "apple": None,
+        "github": None,
     }
 
 
@@ -99,7 +110,7 @@ async def test_connects_only_the_account_that_is_logged_in(client_of, world):
 async def test_what_is_connected(client_of, world):
     nobody, client = client_of(None), client_of(world.add())
     world.sso["/auth/external"] = ok(
-        providers=["arta", "github", "google"], has_password=False
+        providers=["arta", "facebook", "google"], has_password=False
     )
     assert (await nobody.get("/auth/arta")).status_code == 401
     found = (await client.get("/auth/arta")).json()

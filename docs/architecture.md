@@ -26,7 +26,7 @@ flowchart TD
     ai -->|"pays before, and asks it back when it fails"| credits["ARTA.Credits"]
 ```
 
-### Logging in with ARTA, Google or Apple
+### Logging in with ARTA, Google, Apple or GitHub
 
 The account of here stays the same: its companies, roles and credits don't change. ARTA.SSO says which one it is.
 
@@ -38,7 +38,7 @@ sequenceDiagram
     participant S as ARTA.SSO
     W->>A: GET /auth/methods
     A-->>W: password, and the others that are on in the panel
-    W-->>P: goes to ARTA, which goes on to Google or Apple, with state and PKCE kept in the tab
+    W-->>P: goes to ARTA, which goes on to Google, Apple or GitHub, with state and PKCE kept in the tab
     P->>S: logs in, and agrees once
     S-->>W: /login/arta, with a code
     W->>A: POST /auth/arta: code and verifier
@@ -57,7 +57,7 @@ sequenceDiagram
     A-->>W: login, as the one of a password
 ```
 
-Google and Apple only know ARTA.SSO, and come back to the same address. This API never sees their keys, nor what they answer.
+Google, Apple and GitHub only know ARTA.SSO, and come back to the same address. This API never sees their keys, nor what they answer.
 
 An email alone never opens an account that already exists. The address of the return is always `/login/arta` of `APP_URL`,
 whatever the browser sends, and it has to be in the panel of ARTA.SSO.

@@ -55,7 +55,7 @@ class TokenOut(Output):
     """Of a new account: false when the link to confirm it couldn't be sent"""
 
 
-Provider = Literal["google", "apple", "arta"]
+Provider = Literal["google", "apple", "github", "arta"]
 """Accounts of somewhere else that open the ones of here"""
 
 
@@ -70,6 +70,7 @@ class LoginMethods(Output):
     password: bool
     google: ArtaLogin | None = None
     apple: ArtaLogin | None = None
+    github: ArtaLogin | None = None
     arta: ArtaLogin | None = None
     """Where to send the person, in each one"""
 
