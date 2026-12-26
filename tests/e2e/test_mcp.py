@@ -21,9 +21,9 @@ async def rpc(client, token, method, params=None):
     )
 
 
-async def call(client, token, name, **arguments):
+async def call(client, token, tool, /, **arguments):
     answer = await rpc(
-        client, token, "tools/call", {"name": name, "arguments": arguments}
+        client, token, "tools/call", {"name": tool, "arguments": arguments}
     )
     return answer.json()["result"]
 
@@ -171,15 +171,16 @@ async def test_tools_see_what_the_person_sees(make_office, nobody):
     found = await call(nobody, key, "search_services")
     assert found["structuredContent"]["count"] == 0
 
-    created = await call(
-        nobody,
-        key,
-        "create_service",
-        form="guincho",
-        date="2026-12-13",
-        values=values(km=60, exit_fee=180, km_rate=3.4, protocol="A1"),
-        extras=[{"name": "Patins", "amount": 250}],
-    )
+    new = {
+        "form": "guincho",
+        "date": "2026-12-13",
+        "values": values(km=60, exit_fee=180, km_rate=3.4, protocol="A1"),
+        "extras": [{"name": "Patins", "amount": 250}],
+    }
+    shown = await call(nobody, key, "create_service", **new)
+    assert shown["structuredContent"]["total"] == "498.00"
+    assert shown["structuredContent"]["saved"] is False
+    created = await call(nobody, key, "create_service", **new, confirmed=True)
     saved = created["structuredContent"]
     assert saved["total"] == "498.00"
     assert saved["source"] == "mcp"

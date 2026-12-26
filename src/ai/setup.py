@@ -43,7 +43,7 @@ def to_draft(draft: Draft, record: Record, office: Office) -> Draft:
     return draft
 
 
-def _key(label: str, used: set[str]) -> str:
+def key_of(label: str, used: set[str]) -> str:
     plain = unicodedata.normalize("NFKD", label).encode("ascii", "ignore").decode()
     base = re.sub(r"[^a-z0-9]+", "_", plain.lower()).strip("_")[:34]
     if not base[:1].isalpha():
@@ -97,13 +97,16 @@ def _new_form(draft: Draft, record: Record, office: Office) -> None:
     if not name:
         return
     base = find_named(record.form, office.forms, lambda one: one.name)
-    asked = list(record.fields)
-    if not base:
-        labels = {field.label.casefold() for field in asked}
-        asked = [one for one in _BASIC if one.label.casefold() not in labels] + asked
-        if not any(field.type is FieldType.MONEY for field in asked):
-            asked.append(_PRICE)
-    draft.fields = {"form": _with(base, asked, name)}
+    asked = list(record.fields) if base else with_basics(record.fields)
+    draft.fields = {"form": with_fields(base, asked, name)}
+
+
+def with_basics(asked: list[ReadField]) -> list[ReadField]:
+    """What every new type needs: who it was for, and a price."""
+    labels = {field.label.casefold() for field in asked}
+    fields = [one for one in _BASIC if one.label.casefold() not in labels] + asked
+    has_price = any(field.type is FieldType.MONEY for field in asked)
+    return fields if has_price else [*fields, _PRICE]
 
 
 def _new_field(draft: Draft, record: Record, office: Office) -> None:
@@ -112,12 +115,12 @@ def _new_field(draft: Draft, record: Record, office: Office) -> None:
         return
     draft.fields = {
         "id": str(form.id),
-        "form": _with(form, record.fields, form.name),
+        "form": with_fields(form, record.fields, form.name),
         "new": [short(field.label, 60) for field in record.fields],
     }
 
 
-def _with(base: FormOut | None, asked: list[ReadField], name: str) -> dict:
+def with_fields(base: FormOut | None, asked: list[ReadField], name: str) -> dict:
     fields = list(base.active) if base else []
     lines = list(base.lines) if base else []
     known = {field.label.casefold() for field in fields}
@@ -132,7 +135,7 @@ def _with(base: FormOut | None, asked: list[ReadField], name: str) -> dict:
         if kind is FieldType.CHOICE and not options:
             kind = FieldType.TEXT
         field = FormField(
-            key=_key(label, used),
+            key=key_of(label, used),
             label=label,
             type=kind,
             unit=short(one.unit, 10),

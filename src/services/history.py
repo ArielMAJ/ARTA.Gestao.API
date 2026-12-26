@@ -3,7 +3,9 @@ What the people of a company did in it: who, when and what changed. It is writte
 same transaction as the change, so one never exists without the other.
 """
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from datetime import date
 from typing import Any
 from uuid import UUID, uuid4
@@ -25,6 +27,19 @@ _CAN_BE_BACK = {
     Module.EXPENSES: Expense.deleted_at,
     Module.PARTNERS: Partner.archived_at,
 }
+
+
+_said_by: ContextVar[Source] = ContextVar("source", default=Source.MANUAL)
+
+
+@contextmanager
+def said_by(source: Source) -> Iterator[None]:
+    """All that is recorded inside came from this place."""
+    token = _said_by.set(source)
+    try:
+        yield
+    finally:
+        _said_by.reset(token)
 
 
 def _short(value: Any) -> Any:
@@ -97,7 +112,7 @@ def write(
             action=action,
             target_id=str(target_id),
             target=target[:LONGEST],
-            source=source,
+            source=_said_by.get() if source is Source.MANUAL else source,
             details={k: v for k, v in details.items() if v not in (None, "", [])},
         )
     )
