@@ -101,8 +101,11 @@ class ServiceDetails(ServiceOut):
 
 class ServicePage(Output):
     items: list[ServiceOut]
-    count: int
-    total: Decimal
+    count: int | None
+    """Of all pages, as the total. Only in the first one"""
+    total: Decimal | None
+    next: str | None = None
+    """What `after` takes to go on. None in the last page"""
 
 
 class StatusIn(Input):
@@ -140,8 +143,9 @@ class ExpenseOut(Output):
 
 class ExpensePage(Output):
     items: list[ExpenseOut]
-    count: int
-    total: Decimal
+    count: int | None
+    total: Decimal | None
+    next: str | None = None
 
 
 class MonthTotal(Output):

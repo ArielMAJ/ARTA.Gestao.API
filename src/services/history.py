@@ -17,9 +17,11 @@ from src.database.engine import tenant
 from src.database.models import Event, Expense, Form, Partner, Person, Service
 from src.schemas.history import Action, EventOut, HistoryPage, Module
 from src.services.access import Member
+from src.utils import cursor
 from src.utils.enums import Role, Source
 
 PAGE = 50
+ORDER = (Event.created_at, Event.id)
 LONGEST = 200
 
 _CAN_BE_BACK = {
@@ -122,6 +124,8 @@ async def events(
     member: Member,
     offset: int = 0,
     *,
+    after: str = "",
+    limit: int = PAGE,
     module: Module | None = None,
     action: Action | None = None,
     person_id: int | None = None,
@@ -141,16 +145,19 @@ async def events(
     if end:
         where.append(day <= end)
     async with tenant(member.company_id) as db:
-        rows = await db.execute(
-            select(Event, Person.name)
-            .join(Person, Person.id == Event.person_id)
-            .where(*where)
-            .order_by(Event.created_at.desc(), Event.id)
-            .limit(PAGE)
-            .offset(offset)
+        rows = list(
+            await db.execute(
+                select(Event, Person.name)
+                .join(Person, Person.id == Event.person_id)
+                .where(*where, *(cursor.after(ORDER, after) if after else []))
+                .order_by(*(column.desc() for column in ORDER))
+                .limit(limit + 1)
+                .offset(offset)
+            )
         )
+        has_more = len(rows) > limit
         items = []
-        for event, name in rows:
+        for event, name in rows[:limit]:
             out = EventOut.model_validate(event)
             out.person_name = name
             items.append(out)
@@ -161,8 +168,13 @@ async def events(
                 and item.action is Action.DELETED
                 and (item.module, item.target_id) in away
             )
+        following = (
+            cursor.make(items[-1].created_at, items[-1].id) if has_more else None
+        )
+        if after:
+            return HistoryPage(items=items, count=None, next=following)
         count = await db.scalar(select(func.count()).select_from(Event).where(*where))
-        return HistoryPage(items=items, count=count or 0)
+        return HistoryPage(items=items, count=count or 0, next=following)
 
 
 async def _away(db: AsyncSession, items: Iterable[EventOut]) -> set[tuple[Module, str]]:

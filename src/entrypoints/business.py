@@ -32,11 +32,11 @@ from src.services.access import (
     count_change,
 )
 from src.utils.enums import ServiceStatus
+from src.utils.pages import After, Limit, Offset
 
 router = APIRouter(prefix="/companies/{company_id}", tags=["Business"])
 changes = [Depends(count_change)]
 
-Offset = Annotated[int, Query(ge=0, le=1_000_000)]
 Search = Annotated[str, Query(max_length=100, pattern=r"^[^\x00]*$")]
 Month = Annotated[str, Query(pattern=r"^20\d\d-(0[1-9]|1[0-2])$")]
 
@@ -78,6 +78,8 @@ async def price(member: CurrentMember, values: PriceIn) -> PriceOut:
 async def services(
     member: CurrentMember,
     offset: Offset = 0,
+    after: After = "",
+    limit: Limit = business.PAGE,
     start: date | None = None,
     end: date | None = None,
     status: ServiceStatus | None = None,
@@ -88,6 +90,8 @@ async def services(
     return await business.services(
         member,
         offset,
+        after=after,
+        limit=limit,
         start=start,
         end=end,
         status=status,
@@ -188,6 +192,8 @@ async def _tell_shared(
 async def expenses(
     member: CurrentMember,
     offset: Offset = 0,
+    after: After = "",
+    limit: Limit = business.PAGE,
     start: date | None = None,
     end: date | None = None,
     category: Annotated[str, Query(max_length=40)] | None = None,
@@ -197,6 +203,8 @@ async def expenses(
     return await business.expenses(
         member,
         offset,
+        after=after,
+        limit=limit,
         start=start,
         end=end,
         category=category,

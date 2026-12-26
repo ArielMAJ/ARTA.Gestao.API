@@ -18,6 +18,7 @@ from src.schemas.credits import (
 )
 from src.services import credits
 from src.services.access import Admin, CompanyAdmin, CurrentMember, count_change
+from src.utils.pages import Offset
 
 router = APIRouter(tags=["Credits"])
 changes = [Depends(count_change)]
@@ -38,8 +39,8 @@ async def get_usage(
 
 
 @router.get("/companies/{company_id}/credits/history")
-async def get_history(member: CompanyAdmin) -> list[CreditLine]:
-    return await credits.history(member.company_id)
+async def get_history(member: CompanyAdmin, offset: Offset = 0) -> list[CreditLine]:
+    return await credits.history(member.company_id, offset=offset)
 
 
 async def _known(company_id: UUID) -> Company:

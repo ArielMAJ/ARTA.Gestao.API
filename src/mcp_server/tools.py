@@ -420,7 +420,7 @@ def add_tools(mcp: MCPServer) -> None:
 
 def _with_links(kind: str, page: BaseModel) -> dict[str, Any]:
     """Without what only the app needs, so that a page fits in what a model reads."""
-    found = page.model_dump(mode="json")
+    found = page.model_dump(mode="json", exclude={"next"})
     for one in found["items"]:
         one["link"] = _link(kind, one["id"])
         for name in ("lines", "created_by", "can_edit", "created_at"):
