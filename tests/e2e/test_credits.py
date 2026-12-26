@@ -235,3 +235,44 @@ async def test_giving_back_does_not_let_anyone_try_for_ever(
     await capture(office.admin, office, note="oi")
     again = await capture(office.admin, office, note="oi")
     assert again.json()["error"]["code"] == "AI_LIMIT"
+
+
+METERED = {
+    "currency": "BRL",
+    "rate": 5.5,
+    "times": 10,
+    "minimum": 10,
+    "step": 5,
+    "most": 1000,
+}
+
+
+async def test_in_money_the_company_sees_no_formula(
+    world, office, credits, client_of, monkeypatch
+):
+    monkeypatch.setitem(HAS, "currency", "BRL")
+    monkeypatch.setitem(RULES, "metered", METERED)
+    seen = (await office.admin.get(f"{office.url}/credits")).json()
+    assert seen["currency"] == "BRL"
+    assert "metered" not in seen and "rate" not in json.dumps(seen)
+    general = client_of(world.add("Geral", id=1))
+    rules = (await general.get("/admin/credits")).json()["rules"]
+    assert rules["metered"] == METERED
+    # Who doesn't send it doesn't turn it off
+    await general.put("/admin/credits", json={**rules, "metered": None})
+    assert "metered" not in credits.asked[-1][2]
+    new = {**METERED, "times": 8}
+    await general.put("/admin/credits", json={**rules, "metered": new})
+    assert credits.asked[-1][2]["metered"]["times"] == 8
+
+
+async def test_what_is_sent_together_is_read_together(world, office, credits):
+    photo = ("a.png", b"\x89PNG\r\n\x1a\n" + b"0" * 60, "image/png")
+    world.will_say({"records": [SERVICE]})
+    files = (photo, ("b.wav", wav(3), "audio/wav"))
+    read = await capture(office.staff, office, files=files, note="foi ontem")
+    assert read.status_code == 200
+    # One request, and one charge
+    assert credits.steps == ["charge", "cost"] and len(world.asked) == 1
+    said = json.dumps(world.asked[0]["messages"][-1], ensure_ascii=False)
+    assert "foi ontem" in said and "conjunto" in said

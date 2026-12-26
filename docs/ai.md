@@ -40,6 +40,8 @@ reading, sends it, and goes on. If the connection is lost or the app is closed, 
 `GET /companies/{id}/captures/{capture_id}` gives the answer, only to who sent it. In an audio, what was said comes too
 (`heard`), to compare with what was understood. The audio itself isn't kept.
 
+Photos, audios and a text that are sent together are read together, as one can explain the other.
+
 An audio of up to 15 seconds is an `audio` for ARTA.Credits, and a longer one is an `audio_long`, each with its price.
 What comes after 60 seconds is cut in the server (`src/ai/sound.py`). The app always sends a WAV; an audio in another
 format can't be cut without decoding it, so a longer one is refused. A photo has at most 2 MB, and a request at most 4
@@ -104,7 +106,7 @@ Gemini CLI: `gemini mcp add --transport http gestao https://.../mcp`, and then `
 
 `AI_PROVIDER=gateway` goes through the [Vercel AI Gateway](https://vercel.com/docs/ai-gateway), and `gemini` goes straight
 to Google: the Gemini API with a key, or Vertex AI with the credentials of Google Cloud. When the main model is overloaded,
-`AI_FALLBACK_MODEL` answers. Each use costs credits of the company, which [ARTA.Credits](https://github.com/ArielMAJ/ARTA.Credits) keeps: it is paid before asking a model, and given back when it didn't work. In the page of the platform, an admin chooses the first credits, the free ones of each day or month, the limits of the day and the price of each action, and gives more to a company. Without ARTA.Credits there is only a limit for each day (`AI_DAILY_LIMIT`).
+`AI_FALLBACK_MODEL` answers. Each use costs credits of the company, which [ARTA.Credits](https://github.com/ArielMAJ/ARTA.Credits) keeps: it is paid before asking a model, and given back when it didn't work. In the page of the platform, an admin chooses the first credits, the free ones of each day or month, the limits of the day and the price of each action, and gives more to a company. With `metered` in the rules of ARTA.Credits, a credit is a cent and the price of a use follows what it cost: something is taken before, and the rest when the cost is known. The company sees what it has, about how much each use is and what each one was. Without ARTA.Credits there is only a limit for each day (`AI_DAILY_LIMIT`).
 
 ## How it is measured
 
