@@ -207,6 +207,10 @@ def _settings_changes(before: tuple, after: tuple) -> list[dict]:
     return changed
 
 
+async def category_labels(db: AsyncSession) -> dict[str, str]:
+    return {one["key"]: one["label"] for one in (await _settings(db)).categories}
+
+
 async def category_name(db: AsyncSession, key: str) -> str:
     for category in (await _settings(db)).categories:
         if category["key"] == key:
