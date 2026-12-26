@@ -3,6 +3,7 @@ from src.database.models.accounts import (
     Invitation,
     Membership,
     Person,
+    PlatformLimits,
     PlatformVisit,
 )
 from src.database.models.base import Base
@@ -41,6 +42,7 @@ __all__ = [
     "OAuthRequest",
     "Partner",
     "Person",
+    "PlatformLimits",
     "PlatformVisit",
     "Form",
     "Settings",

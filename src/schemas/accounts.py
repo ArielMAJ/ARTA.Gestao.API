@@ -5,6 +5,7 @@ from uuid import UUID
 from pydantic import AfterValidator, BeforeValidator, EmailStr, Field
 
 from src.schemas.fields import Input, Output, text
+from src.schemas.limits import Limits
 from src.utils import cnpj
 from src.utils.enums import Role
 
@@ -182,6 +183,8 @@ class Me(Output):
     invitations: list[MyInvitation]
     deleted_companies: list[MyCompany]
     """Of which this person is an admin, and can still bring back"""
+    limits: Limits
+    """Of what is sent to the AI, for the app to stop before"""
 
 
 class PersonOut(Output):

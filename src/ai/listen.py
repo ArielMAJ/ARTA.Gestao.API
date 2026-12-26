@@ -28,7 +28,7 @@ async def listen(
     async def ask(*args, **options) -> Reply:
         return await calls.generate(member, "capture", *args, **options)
 
-    async with credits.paid(member, credits.action_of(files, alone="text")):
+    async with credits.paid(member, await credits.action_of(files, alone="text")):
         office = await capture.office_of(member)
         found = await capture.read(ask, text, files, office, today)
         drafts = [draft for draft in found.drafts if draft.fields]
@@ -66,7 +66,7 @@ async def adjust(
         f"Estou com este registro aberto ({module}), e o pedido é só sobre ele:\n"
         f"{whole}\n\nO pedido: {text or 'está no arquivo anexado.'}"
     )
-    async with credits.paid(member, credits.action_of(files, alone="text")):
+    async with credits.paid(member, await credits.action_of(files, alone="text")):
         office = await capture.office_of(member)
         reply, _, drafts = await work(
             member, office, [Turn(role="user", text=said)], files, today

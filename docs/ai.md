@@ -40,6 +40,11 @@ reading, sends it, and goes on. If the connection is lost or the app is closed, 
 `GET /companies/{id}/captures/{capture_id}` gives the answer, only to who sent it. In an audio, what was said comes too
 (`heard`), to compare with what was understood. The audio itself isn't kept.
 
+An audio of up to 15 seconds is an `audio` for ARTA.Credits, and a longer one is an `audio_long`, each with its price.
+What comes after 60 seconds is cut in the server (`src/ai/sound.py`). The app always sends a WAV; an audio in another
+format can't be cut without decoding it, so a longer one is refused. A photo has at most 2 MB, and a request at most 4
+files. An admin of the platform changes these numbers in the app (`PUT /admin/limits`).
+
 ## Assistant and MCP
 
 The tools are the same for the assistant of the app and for others: `/mcp` is a
@@ -62,7 +67,9 @@ The tools are the same for the assistant of the app and for others: `/mcp` is a
 Nothing is saved without a yes. `ai/proposals.py` makes each change into a draft, with what it was and what it will be:
 
 - **In the app** (assistant, audio, photo, text, or "Adjust with AI" in one service or expense) the draft is a card. The
-  person confirms it, corrects it or leaves it out, and the app saves it as any other change.
+  person confirms it, corrects it or leaves it out, and the app saves it as any other change. While it waits, it can also
+  be changed with words (`draft` in the request, `src/ai/refine.py`): the app sends it as it is on the screen, and what
+  comes back shows all that is different.
 - **By MCP** the first call only answers what would be saved. It is saved with `confirmed`, after the person agreed. For
   who has access there is no `confirmed`: the answer is a link to the card in the app.
 
