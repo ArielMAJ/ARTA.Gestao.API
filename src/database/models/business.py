@@ -166,6 +166,8 @@ class Capture(Base, WithId, OfCompany):
     kind: Mapped[str] = mapped_column(String(10))
     drafts: Mapped[list] = mapped_column(Json, default=list)
     heard: Mapped[str] = mapped_column(Text, server_default="", default="")
+    settled: Mapped[dict] = mapped_column(Json, server_default="{}", default=dict)
+    """What was done with each draft, by its position: saved or left"""
     created_at: Mapped[datetime] = mapped_column(server_default=func.now(), index=True)
 
 
