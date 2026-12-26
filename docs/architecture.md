@@ -180,7 +180,7 @@ erDiagram
 
 The photos and the audios aren't kept: only what was read in them.
 
-**Long lists come in pages** (`utils/cursor`), from the newest: services, expenses and the history. Each page says where the
+**Long lists come in pages** (`utils/cursor`), from the newest: services, expenses, the history and the conversations. Each page says where the
 next one begins (`next`), which goes back in `after`. It is the last item that was seen and not a number of items, so
 nothing repeats or is skipped when others are added or deleted meanwhile, and the last page is as fast as the first. Only
 the first page counts all of them. `offset` still works, for the assistants and for older versions of the app.
