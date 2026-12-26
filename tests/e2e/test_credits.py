@@ -1,11 +1,14 @@
 import json
+import time
 
 import httpx
 import pytest
 
 from src.config.env import Config
-from src.services import arta
+from src.schemas.limits import Limits
+from src.services import arta, limits
 from tests.e2e.test_ai import SERVICE, capture
+from tests.e2e.test_mcp import call, key_of
 from tests.unit.test_sound import wav
 
 HAS = {
@@ -173,7 +176,7 @@ async def test_what_is_ready_is_not_lost_with_its_cost(world, office, credits):
 async def test_what_the_company_sees(office, credits, make_office):
     seen = (await office.staff.get(f"{office.url}/credits")).json()
     assert (seen["credits"], seen["allowance_left"]) == (10, 2)
-    one = {"audio": 1, "audio_long": 1, "text": 1, "question": 1}
+    one = {"audio": 1, "audio_long": 1, "text": 1, "question": 1, "mcp": 1}
     assert seen["prices"] == {"photo": 2, **one}
     assert seen["support"]["email"] == "help@example.com"
     assert "own_rules" not in seen
@@ -300,3 +303,37 @@ async def test_what_the_company_used_in_a_month(office, credits, make_office):
     other = await make_office()
     refused = await other.admin.get(path, params={"month": "2026-12"})
     assert refused.status_code == 404
+
+
+async def test_calls_by_mcp_are_paid_in_blocks(world, make_office, credits, client_of):
+    office, second = await make_office(), await make_office()
+    world.turn_on("mcp")
+    nobody = client_of(None)
+    key = await key_of(office.admin, office)
+    for _ in range(11):
+        assert not (await call(nobody, key, "describe_company"))["isError"]
+    paid = [body["action"] for _, _, body in credits.asked if "action" in body]
+    assert paid == ["mcp", "mcp"] and not world.asked
+
+    # Without credits, not even the ones after the first of a block
+    other = await key_of(second.admin, second)
+    credits.refuse["charge"] = (402, {"detail": {"code": "NO_CREDITS"}})
+    for _ in range(3):
+        refused = await call(nobody, other, "describe_company")
+        assert refused["isError"]
+        assert "NO_CREDITS" in json.dumps(refused) and "/usage" in json.dumps(refused)
+    # But they go on when it is ARTA.Credits that doesn't answer
+    credits.refuse["charge"] = httpx.ConnectError("down")
+    assert not (await call(nobody, other, "describe_company"))["isError"]
+
+
+async def test_a_company_has_a_number_of_calls_in_a_day(
+    world, office, client_of, monkeypatch
+):
+    world.turn_on("mcp")
+    few = Limits(mcp_daily=10)
+    monkeypatch.setattr(limits, "_known", (time.monotonic() + 60, few))
+    nobody = client_of(None)
+    key = await key_of(office.admin, office)
+    found = [await call(nobody, key, "list_partners") for _ in range(11)]
+    assert [one["isError"] for one in found] == [False] * 10 + [True]

@@ -7,8 +7,8 @@ from src.schemas.fields import Input, Output
 
 Amount = Annotated[int, Field(ge=0, le=1_000_000)]
 Price = Annotated[int, Field(ge=0, le=1_000)]
-Action = Literal["photo", "audio", "audio_long", "text", "question"]
-"""What the AI does here"""
+Action = Literal["photo", "audio", "audio_long", "text", "question", "mcp"]
+"""What the AI does here. `mcp` is a block of calls of the apps that are connected"""
 
 
 class Support(Output):
