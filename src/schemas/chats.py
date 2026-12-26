@@ -16,7 +16,8 @@ class ChatOut(Output):
 
 class ChatPage(Output):
     items: list[ChatOut]
-    count: int
+    count: int | None
+    next: str | None = None
 
 
 class MessageOut(Output):

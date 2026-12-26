@@ -112,6 +112,26 @@ async def test_services_and_history(office):
     assert [page["count"] for page in history] == [5, None, None]
 
 
+async def test_conversations(office):
+    async with tenant(UUID(office.id)) as db:
+        await db.execute(
+            text(
+                "INSERT INTO chats (id, company_id, person_id, title, updated_at)"
+                " SELECT gen_random_uuid(), :company, :person, n::text,"
+                " now() - n / 3 * interval '1 hour' FROM generate_series(1, 35) n"
+            ),
+            {"company": office.id, "person": office.people["admin"]["id"]},
+        )
+    path = f"{office.url}/chats"
+    pages = await pages_of(office.admin, path)
+    assert [len(page["items"]) for page in pages] == [30, 5]
+    assert len(set(ids(pages))) == 35
+    assert ids(await pages_of(office.admin, path, limit=4)) == ids(pages)
+    after = pages[0]["next"]
+    staff = await office.staff.get(path, params={"after": after})
+    assert staff.json()["items"] == []
+
+
 async def test_nobody_sees_more_by_going_on(office, make_office):
     await fill(office, 60)
     mine = (await office.admin.get(f"{office.url}/expenses")).json()["next"]

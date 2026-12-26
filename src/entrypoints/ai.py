@@ -18,6 +18,7 @@ from src.schemas.chats import ChatPage, SettledIn, TitleIn, WholeChat
 from src.schemas.fields import Input, Output, text
 from src.services import chats, features, limits
 from src.services.access import CurrentMember, CurrentUser, Member, count_change
+from src.utils.pages import After, Limit, Offset
 
 router = APIRouter(tags=["AI"])
 changes = [Depends(count_change)]
@@ -147,10 +148,11 @@ async def settle(member: CurrentMember, capture_id: UUID, done: SettledIn) -> No
 async def list_chats(
     member: CurrentMember,
     search: Annotated[Words, Query()] = "",
-    limit: Annotated[int, Query(ge=1, le=100)] = 30,
-    offset: Annotated[int, Query(ge=0, le=100_000)] = 0,
+    limit: Limit = 30,
+    offset: Offset = 0,
+    after: After = "",
 ) -> ChatPage:
-    return await chats.search(member, search, limit, offset)
+    return await chats.search(member, search, limit, offset, after)
 
 
 @router.get("/companies/{company_id}/chats/{chat_id}")
