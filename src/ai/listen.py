@@ -98,6 +98,7 @@ async def _look_into(
 
 def _with_reply(drafts: list[Draft], text: str, asked: int) -> list[Draft]:
     """What it prepared speaks for itself. An answer or a question has to be read."""
-    if text and (len(drafts) < asked or "?" in text):
-        return [*drafts, Draft("reply", {"text": text})]
+    has_found = any(draft.kind == "found" for draft in drafts)
+    if text and (len(drafts) < asked or "?" in text or has_found):
+        return [Draft("reply", {"text": text}), *drafts]
     return drafts

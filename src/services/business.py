@@ -178,8 +178,41 @@ def _between(column, start: date | None, end: date | None) -> list:
     ]
 
 
-def _contains(search: str, *columns) -> ColumnElement[bool]:
-    return or_(*(column.icontains(search, autoescape=True) for column in columns))
+_ACCENTS = "áàâãäéèêëíìîïóòôõöúùûüçñ"
+_PLAIN = "aaaaaeeeeiiiiooooouuuucn"
+_MOST_WORDS = 10
+
+
+def _words(search: str) -> list[str]:
+    """People describe things in any order, and without the accents."""
+    plain = search.lower().translate(str.maketrans(_ACCENTS, _PLAIN))
+    return plain.split()[:_MOST_WORDS]
+
+
+def _contains(word: str, *columns) -> ColumnElement[bool]:
+    return or_(
+        *(
+            func.translate(func.lower(column), _ACCENTS, _PLAIN).contains(
+                word, autoescape=True
+            )
+            for column in columns
+        )
+    )
+
+
+def _amount(word: str) -> Decimal | None:
+    """ "1.250,00", "1250" and "1250.00" are the same."""
+    text = word.removeprefix("r$")
+    if "," in text or re.fullmatch(r"\d{1,3}(\.\d{3})+", text):
+        text = text.replace(".", "").replace(",", ".")
+    return Decimal(text) if re.fullmatch(r"\d{1,9}(\.\d{1,2})?", text) else None
+
+
+def _costs(column, low: Decimal | None, high: Decimal | None) -> list:
+    return [
+        *([column >= low] if low is not None else []),
+        *([column <= high] if high is not None else []),
+    ]
 
 
 def _service_filters(
@@ -191,6 +224,8 @@ def _service_filters(
     partner_id: UUID | None = None,
     form_id: UUID | None = None,
     search: str = "",
+    low: Decimal | None = None,
+    high: Decimal | None = None,
 ) -> list:
     filters = [visible_services(member), *_between(Service.date, start, end)]
     if status:
@@ -199,13 +234,21 @@ def _service_filters(
         filters.append(Service.partner_id == partner_id)
     if form_id:
         filters.append(Service.form_id == form_id)
-    if search:
-        # A plate can be written with or without a hyphen
-        cleaned = plate.clean(search)
-        either = [Service.search.icontains(search, autoescape=True)]
-        if plate.is_valid(cleaned):
-            either.append(Service.search.icontains(cleaned, autoescape=True))
-        filters.append(or_(*either, _contains(search, Partner.name)))
+    filters += _costs(Service.total, low, high)
+    # A plate can be written with or without a hyphen or a space
+    cleaned = plate.clean(search)
+    if search and plate.is_valid(cleaned):
+        return [*filters, _contains(cleaned.lower(), Service.search)]
+    for word in _words(search):
+        either = [
+            _contains(word, Service.search, Partner.name),
+            Service.form_id.in_(select(Form.id).where(_contains(word, Form.name))),
+        ]
+        if plate.is_valid(own := plate.clean(word)):
+            either.append(_contains(own.lower(), Service.search))
+        if (amount := _amount(word)) is not None:
+            either.append(Service.total == amount)
+        filters.append(or_(*either))
     return filters
 
 
@@ -630,15 +673,28 @@ async def expenses(
     category: str | None = None,
     paid: bool | None = None,
     search: str = "",
+    low: Decimal | None = None,
+    high: Decimal | None = None,
 ) -> ExpensePage:
     where = [visible_expenses(member), *_between(Expense.date, start, end)]
     if category:
         where.append(Expense.category == category)
     if paid is not None:
         where.append(Expense.paid == paid)
-    if search:
-        where.append(_contains(search, Expense.description, Expense.supplier))
+    where += _costs(Expense.amount, low, high)
     async with tenant(member.company_id) as db:
+        labels = await forms.category_labels(db) if search else {}
+        for word in _words(search):
+            keys = [
+                key for key, label in labels.items() if word in " ".join(_words(label))
+            ]
+            either = [
+                _contains(word, Expense.description, Expense.supplier),
+                Expense.category.in_(keys),
+            ]
+            if (sum_of := _amount(word)) is not None:
+                either.append(Expense.amount == sum_of)
+            where.append(or_(*either))
         rows = await db.execute(
             select(Expense, Person.name)
             .join(Person, Person.id == Expense.created_by)

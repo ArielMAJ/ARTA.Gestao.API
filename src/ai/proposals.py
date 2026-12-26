@@ -378,6 +378,45 @@ async def company(member: Member, given: dict[str, Any]) -> Draft:
     )
 
 
+# Showing what someone was looking for
+
+SHOWN = ("service", "expense", "partner")
+MOST_SHOWN = 10
+
+
+async def found(member: Member, kind: str, ids: list[str]) -> list[Draft]:
+    """Not a change: what to open. Only what this person can see."""
+    office = await office_of(member)
+    labels = {one.key: one.label for one in office.categories}
+    shown = []
+    for own in list(dict.fromkeys(ids))[:MOST_SHOWN]:
+        fields: dict[str, Any] = {"id": str(UUID(own)), "module": f"{kind}s"}
+        if kind == "service":
+            one = await business.service(member, UUID(own))
+            fields |= {
+                "name": await business.service_name(member, one.id),
+                "date": one.date.isoformat(),
+                "total": str(one.total),
+                "status": one.status.value,
+            }
+        elif kind == "expense":
+            spent = await business.expense(member, UUID(own))
+            about = [labels.get(spent.category), spent.supplier or spent.description]
+            fields |= {
+                "name": " · ".join(filter(None, about)),
+                "date": spent.date.isoformat(),
+                "total": str(spent.amount),
+                "paid": spent.paid,
+            }
+        else:
+            who = next((one for one in office.partners if str(one.id) == own), None)
+            if not who:
+                raise NotFound()
+            fields |= {"name": who.name, "contact": who.contact}
+        shown.append(Draft("found", fields))
+    return shown
+
+
 # Taking away and bringing back
 
 REMOVABLE = {
