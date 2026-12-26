@@ -36,6 +36,8 @@ deduzidos. É melhor avisar do que errar em silêncio.
 - Situação (`status`): "pg" ou "pago" é paid. "Lançado" é billed. "Cancelado", ou um X \
 grande por cima do registro inteiro, é cancelled. Marcado para depois é scheduled. Sem \
 nada disso é done.
+- Numa despesa, "para pagar", "a pagar", "tem que pagar", "vence" ou "falta pagar" é \
+scheduled. "Paguei", "comprei" ou "gastei" é paid.
 - Uma placa tem 3 letras, 1 número, 1 letra ou número, e 2 números. Cuidado com I e 1, O \
 e 0, S e 5, Z e 2, B e 8.
 - Códigos que você não entende vão em `notes` como estão.
