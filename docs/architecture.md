@@ -14,7 +14,10 @@ flowchart TD
     entrypoints --> access["services/access<br/><i>who is it, in which company, with which role</i>"]
     mcp --> access
     access --> services["services<br/><i>business, companies, forms, pricing</i>"]
-    entrypoints --> assistant["ai/assistant"]
+    entrypoints --> talk["ai/talk<br/><i>one answer, while it is written</i>"]
+    talk --> assistant["ai/assistant"]
+    talk --> chats["services/chats<br/><i>the conversations of each person</i>"]
+    chats --> engine
     entrypoints --> capture["ai/capture"]
     assistant -->|"the same tools, in the process"| mcp
     capture --> models["ai/models<br/><i>AI Gateway, or Google</i>"]
@@ -68,6 +71,46 @@ whatever the browser sends, and it has to be in the panel of ARTA.SSO.
 
 When an account is created or connected, ARTA.SSO also gets the address, place and device of the person, for the email
 about new accounts. They aren't kept here.
+
+### An answer of the assistant
+
+The app chooses the id of a new conversation, so it can ask for it later even if it was closed before the first word.
+
+```mermaid
+sequenceDiagram
+    actor P as Person
+    participant W as App
+    participant A as API
+    participant D as PostgreSQL
+    participant M as Model
+    P->>W: asks something
+    W->>A: POST /chats/{id}/messages
+    A->>D: keeps the question, and the place of the answer: writing
+    A->>M: the last 20 messages and the tools, as a stream
+    loop While it writes
+        M-->>A: a piece
+        A-->>W: the same piece (server-sent events)
+        A->>D: what is written, about once a second
+    end
+    opt The page was closed
+        Note over A: goes on until the end
+        W->>A: GET /chats/{id}, when it is opened again
+        A-->>W: what is written until now
+    end
+    A->>D: the whole answer: done
+    A->>M: a short name, in the first answer
+```
+
+- **It isn't a service of its own.** A conversation has data of the company and drafts that become services, and it is
+  behind the same wall, saved in the same transactions. One team takes care of all of it, so a service would only add a
+  network between them. `services/chats.py` has no knowledge of the AI, and it is where it could be cut one day.
+- **The request that asked does the work until the end**, also without anyone listening. A queue would only be needed for
+  answers longer than what a request can last.
+- Who writes says it is alive at least every few seconds. After 40 seconds of silence the answer counts as stopped, and
+  can be asked again. One that failed costs nothing.
+- The model gets the messages, and not the results of old tools: they may have changed, so it looks again.
+- What it wants to save is always a draft that waits for a yes, and `captures.settled` remembers what was done with each
+  one, so that opening an old conversation doesn't offer it twice.
 
 ## 2. A wall between companies
 
@@ -126,6 +169,10 @@ erDiagram
     services ||--o{ service_shares : "seen by"
     companies ||--o{ captures : "what the AI read"
     captures ||--o{ capture_reviews : "what the person corrected"
+    people ||--o{ chats : "talks in"
+    companies ||--o{ chats : "about"
+    chats ||--o{ chat_messages : "has"
+    captures |o--o| chat_messages : "what the answer prepared"
     companies ||--o{ ai_calls : "tokens, cost, time"
     companies ||--o{ events : "who did what"
     companies ||--o{ platform_visits : "looked at by"
