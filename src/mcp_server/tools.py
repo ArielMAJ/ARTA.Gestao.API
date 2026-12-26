@@ -33,7 +33,7 @@ from src.schemas.business import (
     PriceOut,
     ServiceIn,
 )
-from src.services import business, companies, features
+from src.services import business, companies, credits, features
 from src.services.access import Member, member_of
 from src.utils.enums import Role, ServiceStatus, Source
 
@@ -138,10 +138,13 @@ async def _member(scope: str = READ) -> AsyncIterator[tuple[Member, Source]]:
             raise ToolError("This connection can only read. Connect again to write.")
         member = await member_of(UUID(token.claims["company"]), int(token.subject))
         await features.require(member.email, features.MCP)
+        await credits.pay_call(member)
         yield member, Source.MCP
     except ApiError as error:
         fields = error.details.get("fields")
         detail = f" {fields}" if fields else ""
+        if error.code == "NO_CREDITS":
+            detail = f" The person can see the balance in {Config.APP_URL}/usage"
         raise ToolError(f"{error.message} ({error.code}){detail}") from None
     except ValidationError as error:
         wrong = "; ".join(

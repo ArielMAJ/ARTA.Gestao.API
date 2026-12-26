@@ -1,7 +1,7 @@
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query
 
 from src.database.engine import system
 from src.database.models import Company
@@ -14,6 +14,7 @@ from src.schemas.credits import (
     CreditsOut,
     GiftIn,
     OwnRules,
+    UsageOut,
 )
 from src.services import credits
 from src.services.access import Admin, CompanyAdmin, CurrentMember, count_change
@@ -26,6 +27,14 @@ changes = [Depends(count_change)]
 async def get_credits(member: CurrentMember) -> CreditsOut:
     """What the company can still spend with the AI."""
     return await credits.of_company(member.company_id, member.company_creator)
+
+
+@router.get("/companies/{company_id}/credits/usage")
+async def get_usage(
+    member: CurrentMember,
+    month: Annotated[str, Query(pattern=r"^20\d{2}-(0[1-9]|1[0-2])$")],
+) -> UsageOut:
+    return await credits.usage(member.company_id, month)
 
 
 @router.get("/companies/{company_id}/credits/history")

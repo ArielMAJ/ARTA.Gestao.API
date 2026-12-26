@@ -33,6 +33,7 @@ LIMITS: dict[str, tuple[int, int]] = {
     # Apps that want to connect, before anyone says yes
     "oauth-register": (20, HOUR),
     "mcp": (240, MINUTE),
+    "mcp-day": (2000, DAY),
     "ai": (Config.AI_DAILY_LIMIT, DAY),
 }
 
@@ -51,15 +52,32 @@ _memory: dict[str, tuple[float, int]] = {}
 MAX_IN_MEMORY = 10_000
 
 
-async def consume(limit: str, key: object, times: int | None = None) -> None:
-    """Counts one use, and refuses it when there were too many."""
+async def consume(limit: str, key: object, times: int | None = None) -> int:
+    """Counts one use, and refuses it when there were too many. Says how many."""
     usual, seconds = LIMITS[limit]
     allowed = usual * Config.LIMITS_MULTIPLIER if times is None else times
-    # Other services share this Redis, and nobody has to read emails or addresses in it
-    who = sha256(str(key).encode()).hexdigest()[:32]
-    used, wait = await _count(f"gestao:{limit}:{who}", seconds)
+    used, wait = await _count(_name(limit, key), seconds)
     if used > allowed:
         raise TooMany(max(wait, 1), "AI_LIMIT" if limit == "ai" else None)
+    return used
+
+
+async def give_back(limit: str, key: object) -> None:
+    """One use that didn't happen."""
+    name = _name(limit, key)
+    if _redis:
+        try:
+            await _redis.decr(name)
+        except (RedisError, OSError) as error:
+            logger.error(f"Redis failed: {type(error).__name__}")
+    elif name in _memory:
+        ends_at, used = _memory[name]
+        _memory[name] = (ends_at, used - 1)
+
+
+def _name(limit: str, key: object) -> str:
+    # Other services share this Redis, and nobody has to read emails or addresses in it
+    return f"gestao:{limit}:{sha256(str(key).encode()).hexdigest()[:32]}"
 
 
 async def _count(key: str, seconds: int) -> tuple[int, int]:

@@ -27,13 +27,18 @@ from src.schemas.credits import (
     CreditsOut,
     OwnRules,
     Support,
+    UsageOut,
+    UsedByAction,
+    UsedByDay,
 )
 from src.services import limits
 from src.services.access import Member
 from src.services.arta import ask
-from src.utils.rate_limits import consume
+from src.utils.rate_limits import consume, give_back
 
 ACTIONS: tuple[Action, ...] = get_args(Action)
+CALLS_IN_A_BLOCK = 10
+"""Of MCP, for the price of one `mcp`"""
 MAX_TRIES = 300
 """
 In a day, also the ones that were given back. Otherwise sending what nobody can read
@@ -90,6 +95,27 @@ async def paid(member: Member, action: Action) -> AsyncIterator[None]:
     finally:
         _spent.reset(token)
     await _write_cost(reference, sum(costs))
+
+
+async def pay_call(member: Member) -> None:
+    """
+    A call of an app that is connected by MCP. It uses no model of ours, so it is cheap:
+    the first of each block pays for all of it, and the others don't wait for
+    ARTA.Credits.
+    """
+    allowed = (await limits.current()).mcp_daily
+    used = await consume("mcp-day", member.company_id, allowed)
+    if not is_on() or used % CALLS_IN_A_BLOCK != 1:
+        return
+    try:
+        await _charge(member, "mcp", uuid4())
+    except Unavailable:
+        # The calls are only data that the person has. They don't stop with it
+        return
+    except ApiError:
+        # So that the next one pays, instead of being the second of this block
+        await give_back("mcp-day", member.company_id)
+        raise
 
 
 async def _charge(member: Member, action: Action, reference: UUID) -> None:
@@ -169,6 +195,22 @@ async def history(
         )
         for line in lines
     ]
+
+
+async def usage(company_id: UUID, month: str) -> UsageOut:
+    lines = await _manage("GET", f"/owners/{company_id}/usage", params={"month": month})
+    actions: dict[str, UsedByAction] = {}
+    days: dict[str, UsedByDay] = {}
+    whole = UsageOut(month=month, by_action=[], by_day=[])
+    for line in lines:
+        action = actions.setdefault(line["action"], UsedByAction(action=line["action"]))
+        day = days.setdefault(line["day"], UsedByDay(day=line["day"]))
+        for one in (whole, action, day):
+            one.credits += line["credits"]
+            one.uses += line["uses"]
+    whole.by_action = sorted(actions.values(), key=lambda one: -one.credits)
+    whole.by_day = sorted(days.values(), key=lambda one: one.day)
+    return whole
 
 
 async def for_admin(company_id: UUID, person_id: int) -> AdminCreditsOut:
