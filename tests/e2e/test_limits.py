@@ -19,10 +19,12 @@ def forget(world):
 
 async def test_the_platform_chooses_the_limits(world, office, client_of):
     usual = {"short_audio": 15, "longest_audio": 60, "photo_mb": 2, "files": 4}
+    usual["mcp_daily"] = 2000
     assert (await office.staff.get("/me")).json()["limits"] == usual
     general = client_of(world.add("Geral", id=1))
     assert (await general.get("/admin/limits")).json() == usual
     new = {"short_audio": 5, "longest_audio": 10, "photo_mb": 0.5, "files": 1}
+    new["mcp_daily"] = 50
     assert (await office.admin.put("/admin/limits", json=new)).status_code in (403, 404)
     for wrong in ({"longest_audio": 10}, {"files": 9}, {"photo_mb": 100}, {"x": 1}):
         refused = await general.put("/admin/limits", json=wrong)

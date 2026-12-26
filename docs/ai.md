@@ -97,7 +97,7 @@ sequenceDiagram
     A->>A: The role of the person now, in that company
 ```
 
-A connection sees what its person sees. It ends in the app at once, and also when the person leaves the company or the
+The calls by MCP use no model of ours, but they use the system: each block of 10 of a company costs one `mcp` of ARTA.Credits, a small price, and a company has at most 2000 in a day (`mcp_daily`, which an admin of the platform changes). A connection sees what its person sees. It ends in the app at once, and also when the person leaves the company or the
 flag `mcp` is turned off. For programs that can't open a page, the app makes keys.
 
 Gemini CLI: `gemini mcp add --transport http gestao https://.../mcp`, and then `/mcp auth gestao`.

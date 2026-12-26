@@ -16,6 +16,8 @@ class Limits(Input):
     """Of each photo, which the app makes smaller before sending"""
     files: Annotated[int, Field(ge=1, le=4)] = 4
     """In one request"""
+    mcp_daily: Annotated[int, Field(ge=10, le=100_000)] = 2000
+    """Calls in a day of the apps that a company connected, all together"""
 
     @model_validator(mode="after")
     def _in_order(self) -> Self:
