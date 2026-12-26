@@ -81,7 +81,9 @@ async def _talk(
     member: Member, turns: list[Turn], files: list[File], today: date
 ) -> Answer:
     office = await capture.office_of(member)
-    system = prompts.assist_prompt(today, member.name, office.company, office.about)
+    system = prompts.assist_prompt(
+        today, member.name, office.company, office.about, member.currency
+    )
     messages = [Message(turn.role, turn.text) for turn in turns]
     messages[-1] = Message("user", turns[-1].text, tuple(files))
     tools = await _tools()

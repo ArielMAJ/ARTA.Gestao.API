@@ -153,6 +153,7 @@ def add_tools(mcp: MCPServer) -> None:
             office = await office_of(member)
             return {
                 "company": office.company,
+                "currency": member.currency,
                 "about": office.about,
                 "forms": [
                     {
@@ -246,8 +247,8 @@ def add_tools(mcp: MCPServer) -> None:
     async def change_service(service_id: UUID, status: ServiceStatus) -> dict[str, Any]:
         """Changes the status of a service, such as from `done` to `billed` when it was
         sent to who pays, or to `paid`."""
-        async with _member(WRITE) as (member, _):
-            saved = await business.change_status(member, service_id, status)
+        async with _member(WRITE) as (member, source):
+            saved = await business.change_status(member, service_id, status, source)
             return saved.model_dump(mode="json")
 
     @mcp.tool(title="Procurar despesas", annotations=LOOKS)

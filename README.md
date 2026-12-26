@@ -37,11 +37,12 @@ make run
 |---|---|
 | Companies | Registered by CNPJ (its check digits, also of the ones with letters). Each one only sees its own data, and the database enforces it |
 | People | Administrator, full access, or only their own services and the ones that were shared with them |
+| History | Its admins see who did what, and bring back what was deleted |
 | Forms | Each company makes its own: the fields, and the lines of the price. Towing and taxi is the suggestion to begin with |
 | Prices | What was agreed with each insurer or customer comes filled in, and can be changed in each service |
 | AI | Photos, audios and texts become drafts to confirm. An assistant answers with the data of the company |
 | MCP | Claude, Gemini and other assistants use the data of the company, with what the person allows |
-| Platform | Admins see every company without changing anything, and each visit is shown to it. They turn features on and off |
+| Platform | Admins see every company without changing anything, and each visit is written down. They turn features on and off |
 
 ## Settings
 

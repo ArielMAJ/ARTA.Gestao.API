@@ -1,6 +1,10 @@
 import asyncio
 from uuid import uuid4
 
+from sqlalchemy import select
+
+from src.database.engine import system
+from src.database.models import PlatformVisit
 from tests.conftest import new_cnpj
 
 
@@ -133,6 +137,42 @@ async def test_only_an_admin_deletes_and_writes_the_cnpj_again(office):
     await office.service()
     assert (await office.admin.post(path, json=right)).status_code == 204
     assert (await office.admin.get(f"{office.url}/services")).status_code == 404
+    assert (await office.manager.get("/me")).json()["deleted_companies"] == []
+    me = (await office.admin.get("/me")).json()
+    assert me["companies"] == []
+    assert [one["id"] for one in me["deleted_companies"]] == [office.id]
+
+    # Only who was its admin brings it back, with everything
+    back = f"{office.url}/restore"
+    assert (await office.manager.post(back)).status_code == 404
+    assert (await office.admin.post(back)).json()["id"] == office.id
+    assert (await office.manager.get(f"{office.url}/services")).json()["count"] == 1
+    assert (await office.admin.post(back)).status_code == 404
+
+    # Erasing is for the ones that were already deleted
+    erase = f"{office.url}/erase"
+    assert (await office.admin.post(erase, json=right)).status_code == 404
+    await office.admin.post(path, json=right)
+    assert (await office.manager.post(erase, json=right)).status_code == 404
+    again = {**right, "name": "Outra vez"}
+    assert (await office.manager.post("/companies", json=again)).status_code == 201
+    taken = await office.admin.post(back)
+    assert taken.json()["error"]["code"] == "CNPJ_IN_USE"
+    assert (await office.admin.post(erase, json=right)).status_code == 204
+    assert (await office.admin.get("/me")).json()["deleted_companies"] == []
+
+
+async def test_currency(office):
+    [company] = (await office.admin.get("/me")).json()["companies"]
+    assert company["currency"] == "BRL"
+    change = {"name": "Guincho Teste", "currency": "ARS"}
+    saved = await office.admin.put(office.url, json=change)
+    assert saved.json()["currency"] == "ARS"
+    # Without saying it, it stays
+    kept = await office.admin.put(office.url, json={"name": "Guincho Teste"})
+    assert kept.json()["currency"] == "ARS"
+    wrong = await office.admin.put(office.url, json={**change, "currency": "XXX"})
+    assert wrong.status_code == 422
 
 
 async def test_admin(world, office, client_of):
@@ -172,7 +212,9 @@ async def test_who_takes_care_of_the_platform_sees_all_and_changes_nothing(
     assert (await platform.delete(f"{path}/{service['id']}")).status_code == 403
     assert (await platform.post(f"{office.url}/assistant")).status_code == 403
 
-    # And the company knows
-    [visit] = (await office.admin.get(f"{office.url}/visits")).json()
-    assert visit["name"] == "Ada Admin"
-    assert (await office.staff.get(f"{office.url}/visits")).status_code == 403
+    # It is written down for the platform, and isn't something that the company did
+    async with system() as db:
+        visits = select(PlatformVisit).where(PlatformVisit.company_id == office.id)
+        assert len((await db.scalars(visits)).all()) == 1
+    history = (await office.admin.get(f"{office.url}/history")).json()
+    assert "Ada Admin" not in {event["person_name"] for event in history["items"]}

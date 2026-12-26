@@ -1,7 +1,15 @@
 from datetime import date, datetime
 from uuid import UUID
 
-from sqlalchemy import CheckConstraint, ForeignKey, String, UniqueConstraint, func
+from sqlalchemy import (
+    CheckConstraint,
+    ForeignKey,
+    Index,
+    String,
+    UniqueConstraint,
+    func,
+    text,
+)
 from sqlalchemy.orm import Mapped, mapped_column
 
 from src.database.models.base import Base, WithDates, WithId
@@ -18,19 +26,35 @@ class Person(Base):
     email: Mapped[str] = mapped_column(String(255), index=True)
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
     seen_at: Mapped[datetime] = mapped_column(server_default=func.now())
+    login: Mapped[str | None] = mapped_column(String(64))
+    """The hash of the last login, to know when there is a new one"""
 
 
 class Company(Base, WithId, WithDates):
     __tablename__ = "companies"
+    __table_args__ = (
+        # One that was deleted doesn't stop who has this CNPJ from beginning again
+        Index(
+            "ix_companies_cnpj_in_use",
+            "cnpj",
+            unique=True,
+            postgresql_where=text("deleted_at IS NULL"),
+        ),
+    )
 
-    cnpj: Mapped[str] = mapped_column(String(14), unique=True)
+    cnpj: Mapped[str] = mapped_column(String(14))
     name: Mapped[str] = mapped_column(String(120))
     phone: Mapped[str] = mapped_column(String(30), default="")
     city: Mapped[str] = mapped_column(String(80), default="")
     color: Mapped[str] = mapped_column(String(10), default="blue")
     """The app takes the name and the color of the company"""
+    currency: Mapped[str] = mapped_column(
+        String(3), default="BRL", server_default="BRL"
+    )
     created_by: Mapped[int] = mapped_column(ForeignKey("people.id"))
     suspended_at: Mapped[datetime | None]
+    deleted_at: Mapped[datetime | None]
+    """Its admins can still bring it back"""
     ai_daily_limit: Mapped[int | None]
     """Empty for the one of everybody"""
 
@@ -68,8 +92,7 @@ class Invitation(Base, WithId):
 
 
 class PlatformVisit(Base):
-    """Someone who takes care of the platform looked at a company that isn't theirs. The
-    company sees these."""
+    """Someone who takes care of the platform looked at a company that isn't theirs."""
 
     __tablename__ = "platform_visits"
 

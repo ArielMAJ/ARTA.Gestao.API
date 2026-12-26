@@ -1,5 +1,6 @@
 """What the models are told. Run `make eval` before a change here goes live."""
 
+from collections.abc import Iterable
 from datetime import date
 
 from src.schemas.forms import Category, FormOut, LineKind
@@ -32,7 +33,18 @@ serviço (service).
 copie para `notes`.
 
 Hoje é {today}. Um ano com dois números, como "26", é 2026.
-{partners}"""
+{partners}{setup}"""
+
+SETUP = {
+    "partner": "um pagador novo, ou preços combinados com um (partner). O nome vai em \
+`name`, o contato em `contact`, o tipo de serviço em `form`, e cada preço no campo dele",
+    "category": "uma categoria nova de despesa (category). O nome vai em `name`",
+    "form": "um tipo novo de serviço (form). O nome vai em `name`, os campos em `fields` \
+e, se for parecido com um que já existe, o nome desse vai em `form`",
+    "field": "um campo novo em um tipo de serviço que já existe (field). O tipo vai em \
+`form`, e o campo em `fields`",
+}
+"""Only for who can do each one"""
 
 REPAIR = """\
 Conferi o que você leu e encontrei isto:
@@ -45,7 +57,7 @@ estava errado. Se o original está mesmo assim, mantenha e ponha o campo em `uns
 ASSIST = """\
 Você é o ajudante da empresa {company}, no sistema onde ela guarda serviços e despesas. \
 Fale de forma curta e simples, no idioma da pessoa, como quem conversa pelo celular. \
-Valores em reais.
+Valores em {currency}.
 
 {business}
 
@@ -101,7 +113,13 @@ def about_business(
     return "\n".join(lines)
 
 
-def read_prompt(today: date, company: str, business: str, partners: list[str]) -> str:
+def read_prompt(
+    today: date,
+    company: str,
+    business: str,
+    partners: list[str],
+    setups: Iterable[str] = (),
+) -> str:
     known = (
         f"Quem já está cadastrado como pagador: {', '.join(partners)}. "
         "Use esses nomes quando for o mesmo."
@@ -109,11 +127,32 @@ def read_prompt(today: date, company: str, business: str, partners: list[str]) -
         else ""
     )
     return READ.format(
-        today=today.isoformat(), company=company, business=business, partners=known
+        today=today.isoformat(),
+        company=company,
+        business=business,
+        partners=known,
+        setup=_setup(setups),
     )
 
 
-def assist_prompt(today: date, name: str, company: str, business: str) -> str:
+def _setup(kinds: Iterable[str]) -> str:
+    known = "\n".join(f"- {SETUP[kind]}." for kind in kinds)
+    if not known:
+        return ""
+    return (
+        "\n\nA pessoa também pode pedir para mudar como a empresa trabalha daqui para a "
+        'frente, como "cadastra a seguradora X, saída 200". Só quando ela pedir, e não '
+        f"porque um nome novo aparece em um serviço, use:\n{known}"
+    )
+
+
+def assist_prompt(
+    today: date, name: str, company: str, business: str, currency: str = "BRL"
+) -> str:
     return ASSIST.format(
-        today=today.isoformat(), name=name, company=company, business=business
+        today=today.isoformat(),
+        name=name,
+        company=company,
+        business=business,
+        currency=currency,
     )

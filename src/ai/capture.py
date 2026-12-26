@@ -19,9 +19,9 @@ from decimal import Decimal, InvalidOperation
 from typing import Any
 from uuid import UUID, uuid4
 
-from src.ai import calls, prompts
+from src.ai import calls, prompts, setup
 from src.ai.models import File, Message, Reply
-from src.ai.reading import Record, answer_schema, to_record
+from src.ai.reading import SETUP_KINDS, Record, answer_schema, to_record
 from src.database.engine import tenant
 from src.database.models import Capture
 from src.exceptions.errors import ApiError
@@ -30,7 +30,7 @@ from src.schemas.fields import reasonable_date
 from src.schemas.forms import Category, FieldType, FormOut, LineKind, read_value
 from src.services import business, credits, forms, pricing
 from src.services.access import Member
-from src.utils.enums import ServiceStatus
+from src.utils.enums import Role, ServiceStatus
 
 MAX_BYTES = 4 * 1024 * 1024
 """What a request can have on Vercel, with some room"""
@@ -67,6 +67,8 @@ class Office:
     categories: list[Category]
     vocabulary: str
     partners: list[PartnerOut]
+    setups: tuple[str, ...] = ()
+    """What this person can change about how the company works"""
 
     @property
     def about(self) -> str:
@@ -81,7 +83,14 @@ async def office_of(member: Member) -> Office:
         categories=[one for one in settings.categories if not one.archived],
         vocabulary=settings.vocabulary,
         partners=[p for p in await business.partners(member) if not p.archived_at],
+        setups=_setups_of(member),
     )
+
+
+def _setups_of(member: Member) -> tuple[str, ...]:
+    if member.role is Role.ADMIN:
+        return SETUP_KINDS
+    return ("partner",) if member.role is Role.MANAGER else ()
 
 
 @dataclass
@@ -142,6 +151,8 @@ def find_partner(name: str, partners: list[PartnerOut]) -> PartnerOut | None:
 
 def to_draft(record: Record, office: Office, today: date) -> Draft:
     """Checks one record, and fills in what the agreed rates already say."""
+    if record.kind in office.setups:
+        return setup.to_draft(Draft(record.kind, {}), record, office)
     draft = Draft("expense" if record.kind == "expense" else "service", {})
     draft.unsure = list(record.unsure)
     try:
@@ -350,9 +361,13 @@ async def read(
     """Without the database, so that the evaluations use exactly this. Also says how
     many times the model was asked."""
     system = prompts.read_prompt(
-        today, office.company, office.about, [one.name for one in office.partners]
+        today,
+        office.company,
+        office.about,
+        [one.name for one in office.partners],
+        office.setups,
     )
-    schema = answer_schema(office.forms, office.categories)
+    schema = answer_schema(office.forms, office.categories, office.setups)
     question = Message("user", text or "Leia tudo o que está aqui.", tuple(files))
     reply = await ask(system, [question], schema=schema)
     drafts = [to_draft(one, office, today) for one in _parse(reply)]
@@ -386,6 +401,7 @@ async def capture(
 
     async with credits.paid(member, credits.action_of(files, alone="text")):
         drafts, _ = await read(ask, text, files, await office_of(member), today)
+        drafts = [draft for draft in drafts if draft.fields]
         if not drafts:
             raise ApiError(
                 "There is no service or expense here.", code="NOTHING_FOUND", status=422

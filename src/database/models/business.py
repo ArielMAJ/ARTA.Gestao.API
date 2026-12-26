@@ -101,6 +101,7 @@ class Service(Base, WithId, WithDates, OfCompany):
     """Everything written in it, to be found"""
 
     source: Mapped[str] = mapped_column(String(10), default="manual")
+    deleted_at: Mapped[datetime | None]
 
 
 class ServiceShare(Base, OfCompany):
@@ -135,6 +136,25 @@ class Expense(Base, WithId, WithDates, OfCompany):
     supplier: Mapped[str] = mapped_column(String(120), default="")
     paid: Mapped[bool] = mapped_column(default=True)
     source: Mapped[str] = mapped_column(String(10), default="manual")
+    deleted_at: Mapped[datetime | None]
+
+
+class Event(Base, WithId, OfCompany):
+    """What someone of the company did. Nobody can change or delete one: the role that
+    writes them only has permission to add."""
+
+    __tablename__ = "events"
+    __table_args__ = (Index("ix_events_company_created", "company_id", "created_at"),)
+
+    person_id: Mapped[int] = mapped_column(ForeignKey("people.id"))
+    module: Mapped[str] = mapped_column(String(12))
+    action: Mapped[str] = mapped_column(String(10))
+    target_id: Mapped[str] = mapped_column(String(64), default="")
+    target: Mapped[str] = mapped_column(String(200), default="")
+    """Its name at that time"""
+    details: Mapped[dict] = mapped_column(Json, default=dict)
+    source: Mapped[str] = mapped_column(String(10), default="manual")
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now())
 
 
 class Capture(Base, WithId, OfCompany):

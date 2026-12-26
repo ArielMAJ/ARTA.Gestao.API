@@ -9,7 +9,16 @@ from starlette.exceptions import HTTPException
 from starlette.routing import Route
 
 from src.config.env import Config
-from src.entrypoints import admin, ai, auth, business, companies, credits, monitoring
+from src.entrypoints import (
+    admin,
+    ai,
+    auth,
+    business,
+    companies,
+    credits,
+    history,
+    monitoring,
+)
 from src.exceptions import errors
 from src.mcp_server.server import PATHS, McpApp
 from src.middleware.protection import Protection
@@ -40,7 +49,8 @@ def get_app() -> FastAPI:
     app.add_exception_handler(errors.ApiError, errors.on_api_error)
     app.add_exception_handler(RequestValidationError, errors.on_wrong_input)
     app.add_exception_handler(HTTPException, errors.on_http_error)
-    for part in (monitoring, auth, companies, business, ai, credits, admin):
+    routes = (monitoring, auth, companies, business, history, ai, credits, admin)
+    for part in routes:
         app.include_router(part.router)
     mcp = McpApp()
     app.router.routes.extend(Route(path, endpoint=mcp) for path in PATHS)

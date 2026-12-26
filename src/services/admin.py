@@ -84,10 +84,10 @@ async def totals() -> dict:
             )
 
         return {
-            "companies": await count(Company),
+            "companies": await count(Company, Company.deleted_at.is_(None)),
             "people": await count(Person),
             "active_people": await count(Person, Person.seen_at >= _since()),
-            "services": await count(Service),
+            "services": await count(Service, Service.deleted_at.is_(None)),
             "services_by_ai": await count(
                 Service, Service.source.in_(["capture", "assistant", "mcp"])
             ),
