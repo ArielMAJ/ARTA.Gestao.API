@@ -44,8 +44,9 @@ from src.schemas.business import (
     ServicePage,
     Slice,
 )
-from src.schemas.forms import read_values
-from src.services import forms, pricing
+from src.schemas.forms import FieldType, read_values
+from src.schemas.history import Action, Module
+from src.services import forms, history, pricing
 from src.services.access import Member
 from src.utils import plate
 from src.utils.enums import ServiceStatus, Source
@@ -57,19 +58,19 @@ MAX_TOTAL = Decimal(100_000_000)
 
 
 def visible_services(member: Member) -> ColumnElement[bool]:
+    mine = and_(Service.company_id == member.company_id, Service.deleted_at.is_(None))
     if member.role.sees_everything:
-        return Service.company_id == member.company_id
+        return mine
     shared = select(ServiceShare.service_id).where(
         ServiceShare.person_id == member.person_id
     )
     return and_(
-        Service.company_id == member.company_id,
-        or_(Service.created_by == member.person_id, Service.id.in_(shared)),
+        mine, or_(Service.created_by == member.person_id, Service.id.in_(shared))
     )
 
 
 def visible_expenses(member: Member) -> ColumnElement[bool]:
-    mine = Expense.company_id == member.company_id
+    mine = and_(Expense.company_id == member.company_id, Expense.deleted_at.is_(None))
     if member.role.sees_everything:
         return mine
     return and_(mine, Expense.created_by == member.person_id)
@@ -99,11 +100,37 @@ async def save_partner(
         async with tenant(member.company_id) as db:
             if partner_id:
                 partner = await _find(db, Partner, Partner.id == partner_id)
+                before = {name: getattr(partner, name) for name in values}
                 for field, value in values.items():
                     setattr(partner, field, value)
+                changed = history.changes(before, values)
+                if any(before[name] != values[name] for name in values):
+                    history.record(
+                        db,
+                        member,
+                        Module.PARTNERS,
+                        Action.CHANGED,
+                        partner.id,
+                        partner.name,
+                        changes=[
+                            # A table of prices is too much to show
+                            {**one, "before": None, "after": None}
+                            if one["field"] == "rates"
+                            else one
+                            for one in changed
+                        ],
+                    )
             else:
                 partner = Partner(id=uuid4(), company_id=member.company_id, **values)
                 db.add(partner)
+                history.record(
+                    db,
+                    member,
+                    Module.PARTNERS,
+                    Action.CREATED,
+                    partner.id,
+                    partner.name,
+                )
             await db.flush()
             await db.refresh(partner)
             return PartnerOut.model_validate(partner)
@@ -115,7 +142,11 @@ async def archive_partner(member: Member, partner_id: UUID, archived: bool) -> N
     """It leaves the lists, and its services stay as they are."""
     async with tenant(member.company_id) as db:
         partner = await _find(db, Partner, Partner.id == partner_id)
+        if archived is (partner.archived_at is not None):
+            return
         partner.archived_at = func.now() if archived else None  # type: ignore
+        action = Action.DELETED if archived else Action.RESTORED
+        history.record(db, member, Module.PARTNERS, action, partner.id, partner.name)
 
 
 # Services
@@ -282,6 +313,7 @@ async def _columns(
     if new.partner_id:
         await _find(db, Partner, Partner.id == new.partner_id)
     priced = await price(db, new, before)
+    await _refuse_empty(db, new, priced)
     written = [str(v) for v in priced["values"].values() if v is not True]  # type: ignore
     return {
         **priced,
@@ -293,22 +325,135 @@ async def _columns(
     }
 
 
+async def _refuse_empty(
+    db: AsyncSession, new: ServiceIn, priced: dict[str, object]
+) -> None:
+    """Something has to say which service it was, and how much it costs."""
+    form = forms.fields_of(await forms.find(db, new.form_id))
+    prices = {key for line in form.lines for key in line.uses}
+    values: dict = priced["values"]  # type: ignore[assignment]
+    says_which = any(
+        field.key in values
+        and field.key not in prices
+        and not field.type.is_number
+        and field.type is not FieldType.YES_NO
+        and values[field.key] != field.default
+        for field in form.fields
+    )
+    if not (new.partner_id or new.notes or says_which):
+        raise ApiError(
+            "Say who pays, the customer or what it was.", code="NO_LABEL", status=422
+        )
+    _require_price(new.status, priced["total"], new.agreed_total)
+
+
+def _require_price(status: str, total: object, agreed: Decimal | None) -> None:
+    """One that is scheduled can still not have it. Free is a closed price of zero."""
+    if status in (ServiceStatus.SCHEDULED, ServiceStatus.CANCELLED):
+        return
+    if not total and agreed is None:
+        raise ApiError("Fill in the price.", code="NO_PRICE", status=422)
+
+
+async def _name_of(db: AsyncSession, service: Service) -> str:
+    """As people recognize it in the history: "Guincho · Seguros Norte · ABC1D23"."""
+    form = await forms.find(db, service.form_id)
+    partner = (
+        await db.scalar(select(Partner.name).where(Partner.id == service.partner_id))
+        if service.partner_id
+        else None
+    )
+    listed = [
+        str(service.values[field["key"]])
+        for field in form.fields
+        if field.get("in_list") and isinstance(service.values.get(field["key"]), str)
+    ]
+    return " · ".join(filter(None, [form.name, partner, *listed[:2]]))
+
+
+async def _snapshot(db: AsyncSession, service: Service) -> dict[str, dict]:
+    """What the history compares, by field."""
+    form = await forms.find(db, service.form_id)
+    partner = await db.scalar(
+        select(Partner.name).where(Partner.id == service.partner_id)
+    )
+    extras = ", ".join(f"{e['name']} {e['amount']}" for e in service.extras)
+    own = {
+        "form": (form.name, "text"),
+        "status": (str(service.status), "status"),
+        "date": (service.date.isoformat(), "date"),
+        "partner": (partner, "text"),
+        "agreed_total": (service.agreed_total, "money"),
+        "extras": (extras or None, "text"),
+        "notes": (service.notes or None, "text"),
+        "total": (service.total, "money"),
+    }
+    found = {
+        name: {"value": None if value is None else str(value), "kind": kind}
+        for name, (value, kind) in own.items()
+    }
+    for field in form.fields:
+        found[f"f_{field['key']}"] = {
+            "value": service.values.get(field["key"]),
+            "kind": field["type"],
+            "label": field["label"],
+        }
+    return found
+
+
+def _compare(before: dict[str, dict], after: dict[str, dict]) -> list[dict]:
+    changed = []
+    for name in dict.fromkeys([*before, *after]):
+        old, new = before.get(name, {}), after.get(name, {})
+        if old.get("value") != new.get("value"):
+            about = new or old
+            label, kind = about.get("label", ""), about["kind"]
+            changed.append(
+                history.change(name, old.get("value"), new.get("value"), label, kind)
+            )
+    return changed
+
+
 async def create_service(
     member: Member, new: ServiceIn, source: Source = Source.MANUAL
 ) -> ServiceDetails:
+    source = Source.CAPTURE if new.capture else source
     async with tenant(member.company_id) as db:
         created = Service(
             id=uuid4(),
             company_id=member.company_id,
             created_by=member.person_id,
-            source=Source.CAPTURE if new.capture else source,
+            source=source,
             **await _columns(db, new),
         )
         db.add(created)
         await db.flush()
         if new.capture:
             await _review(db, member, new.capture, _flat(new.model_dump(mode="json")))
+        await _tell(db, member, created, Action.CREATED, source)
         return await _details(db, member, created.id)
+
+
+async def _tell(
+    db: AsyncSession,
+    member: Member,
+    service: Service,
+    action: Action,
+    source: Source = Source.MANUAL,
+    **details: object,
+) -> None:
+    history.record(
+        db,
+        member,
+        Module.SERVICES,
+        action,
+        service.id,
+        await _name_of(db, service),
+        source,
+        total=str(service.total),
+        date=service.date.isoformat(),
+        **details,
+    )
 
 
 async def change_service(
@@ -316,25 +461,61 @@ async def change_service(
 ) -> ServiceDetails:
     async with tenant(member.company_id) as db:
         found = await _editable_service(db, member, service_id)
+        before = await _snapshot(db, found)
         for field, value in (await _columns(db, new, found)).items():
             setattr(found, field, value)
         await db.flush()
+        if changed := _compare(before, await _snapshot(db, found)):
+            await _tell(db, member, found, Action.CHANGED, changes=changed)
         return await _details(db, member, service_id)
 
 
 async def change_status(
-    member: Member, service_id: UUID, status: ServiceStatus
+    member: Member,
+    service_id: UUID,
+    status: ServiceStatus,
+    source: Source = Source.MANUAL,
 ) -> ServiceDetails:
     async with tenant(member.company_id) as db:
         found = await _editable_service(db, member, service_id)
-        found.status = status
-        await db.flush()
+        if found.status != status:
+            _require_price(status, found.total, found.agreed_total)
+            changed = history.change("status", found.status, status, kind="status")
+            found.status = status
+            await db.flush()
+            await _tell(db, member, found, Action.CHANGED, source, changes=[changed])
         return await _details(db, member, service_id)
 
 
 async def delete_service(member: Member, service_id: UUID) -> None:
+    """It leaves every list and total, and can come back."""
     async with tenant(member.company_id) as db:
-        await db.delete(await _editable_service(db, member, service_id))
+        found = await _editable_service(db, member, service_id)
+        found.deleted_at = func.now()  # type: ignore[assignment]
+        await _tell(db, member, found, Action.DELETED)
+
+
+async def restore_service(member: Member, service_id: UUID) -> ServiceDetails:
+    async with tenant(member.company_id) as db:
+        found = await _deleted(db, member, Service, service_id)
+        found.deleted_at = None
+        await db.flush()
+        await _tell(db, member, found, Action.RESTORED)
+        return await _details(db, member, service_id)
+
+
+async def _deleted(db: AsyncSession, member: Member, kind, item_id: UUID):
+    found = await _find(
+        db,
+        kind,
+        kind.id == item_id,
+        kind.company_id == member.company_id,
+        kind.deleted_at.is_not(None),
+    )
+    if not _can_edit(member, found.created_by):
+        # The same as for what doesn't exist, as they can't see it either
+        raise NotFound()
+    return found
 
 
 async def share_service(
@@ -366,6 +547,12 @@ async def share_service(
             for person in people - before
         )
         await db.flush()
+        if people != before:
+            names = await db.scalars(
+                select(Person.name).where(Person.id.in_(people)).order_by(Person.name)
+            )
+            shared = await _find(db, Service, Service.id == service_id)
+            await _tell(db, member, shared, Action.SHARED, people=list(names))
         return await _details(db, member, service_id), people - before
 
 
@@ -440,18 +627,23 @@ async def save_expense(
     source: Source = Source.MANUAL,
 ) -> ExpenseOut:
     values = new.model_dump(exclude={"capture"})
+    source = Source.CAPTURE if new.capture else source
     async with tenant(member.company_id) as db:
         await forms.require_category(db, new.category)
+        action, changed = Action.CREATED, []
         if expense_id:
             expense = await _editable_expense(db, member, expense_id)
+            before = await _expense_snapshot(db, expense)
             for field, value in values.items():
                 setattr(expense, field, value)
+            action = Action.CHANGED
+            changed = _compare(before, await _expense_snapshot(db, expense))
         else:
             expense = Expense(
                 id=uuid4(),
                 company_id=member.company_id,
                 created_by=member.person_id,
-                source=Source.CAPTURE if new.capture else source,
+                source=source,
                 **values,
             )
             db.add(expense)
@@ -459,6 +651,8 @@ async def save_expense(
                 await db.flush()
                 await _review(db, member, new.capture, new.model_dump(mode="json"))
         await db.flush()
+        if changed or not expense_id:
+            await _tell_expense(db, member, expense, action, source, changes=changed)
         name = await db.scalar(
             select(Person.name).where(Person.id == expense.created_by)
         )
@@ -467,7 +661,57 @@ async def save_expense(
 
 async def delete_expense(member: Member, expense_id: UUID) -> None:
     async with tenant(member.company_id) as db:
-        await db.delete(await _editable_expense(db, member, expense_id))
+        found = await _editable_expense(db, member, expense_id)
+        found.deleted_at = func.now()  # type: ignore[assignment]
+        await _tell_expense(db, member, found, Action.DELETED)
+
+
+async def restore_expense(member: Member, expense_id: UUID) -> ExpenseOut:
+    async with tenant(member.company_id) as db:
+        found = await _deleted(db, member, Expense, expense_id)
+        found.deleted_at = None
+        await db.flush()
+        await _tell_expense(db, member, found, Action.RESTORED)
+        name = await db.scalar(select(Person.name).where(Person.id == found.created_by))
+        return _expense_out(member, found, name or "")
+
+
+async def _expense_snapshot(db: AsyncSession, expense: Expense) -> dict[str, dict]:
+    category = await forms.category_name(db, expense.category)
+    return {
+        "category": {"value": category, "kind": "text"},
+        "amount": {"value": f"{expense.amount:.2f}", "kind": "money"},
+        "date": {"value": expense.date.isoformat(), "kind": "date"},
+        "description": {"value": expense.description or None, "kind": "text"},
+        "supplier": {"value": expense.supplier or None, "kind": "text"},
+        "paid": {"value": expense.paid, "kind": "yes_no"},
+    }
+
+
+async def _tell_expense(
+    db: AsyncSession,
+    member: Member,
+    expense: Expense,
+    action: Action,
+    source: Source = Source.MANUAL,
+    **details: object,
+) -> None:
+    about = [
+        await forms.category_name(db, expense.category),
+        expense.supplier or expense.description,
+    ]
+    history.record(
+        db,
+        member,
+        Module.EXPENSES,
+        action,
+        expense.id,
+        " · ".join(filter(None, about)),
+        source,
+        total=f"{expense.amount:.2f}",
+        date=expense.date.isoformat(),
+        **details,
+    )
 
 
 async def _editable_expense(
@@ -637,6 +881,15 @@ async def export(
     member: Member, kind: str, start: date, end: date
 ) -> AsyncIterator[str]:
     """A CSV that Excel opens with the right accents and columns, in Brazil."""
+    async with tenant(member.company_id) as db:
+        history.record(
+            db,
+            member,
+            Module(kind),
+            Action.EXPORTED,
+            start=start.isoformat(),
+            end=end.isoformat(),
+        )
     out = io.StringIO()
     writer = csv.writer(out, delimiter=";")
     is_service = kind == "services"
@@ -682,4 +935,14 @@ async def mark_all(
         where.append(Service.partner_id == partner_id)
     async with tenant(member.company_id) as db:
         done = await db.execute(update(Service).where(*where).values(status=after))
-        return done.rowcount  # type: ignore[attr-defined]
+        count = done.rowcount  # type: ignore[attr-defined]
+        if count:
+            history.record(
+                db,
+                member,
+                Module.SERVICES,
+                Action.CHANGED,
+                count=count,
+                changes=[history.change("status", before, after, kind="status")],
+            )
+        return count

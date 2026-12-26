@@ -202,14 +202,20 @@ class Office:
         self.people: dict[str, dict] = people
 
     def body(self, **fields) -> dict:
-        return {"form_id": self.forms["Guincho"], "date": "2026-12-13", **fields}
+        return {
+            "form_id": self.forms["Guincho"],
+            "date": "2026-12-13",
+            "values": {"protocol": "A1", "exit_fee": 180},
+            **fields,
+        }
 
     async def service(self, who: Client | None = None, **fields) -> dict:
         """The names of the form go in its values, and the others in the service."""
         own = {
             k: fields.pop(k) for k in ("status", "partner_id", "extras") if k in fields
         }
-        values = {"km": 60, "exit_fee": 180, "km_rate": 3.4, **fields}
+        values = {"km": 60, "exit_fee": 180, "km_rate": 3.4, "protocol": "A1"}
+        values |= fields
         response = await (who or self.admin).post(
             f"{self.url}/services", json=self.body(values=values, **own)
         )

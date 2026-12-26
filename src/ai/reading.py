@@ -17,8 +17,19 @@ class ReadExtra(BaseModel):
     amount: float
 
 
+class ReadField(BaseModel):
+    label: str
+    type: FieldType = FieldType.TEXT
+    unit: str = ""
+    options: list[str] = []
+
+
+SETUP_KINDS = ("partner", "category", "form", "field")
+"""Not something that happened, but how the company works from now on"""
+
+
 class Record(BaseModel):
-    """One service or one expense, before any of it is trusted."""
+    """One service, one expense or one setting, before any of it is trusted."""
 
     kind: str
     form: str = ""
@@ -32,6 +43,9 @@ class Record(BaseModel):
     category: str = ""
     supplier: str = ""
     description: str = ""
+    name: str = ""
+    contact: str = ""
+    fields: list[ReadField] = []
     values: dict[str, Any] = Field({}, exclude=True)
     """The fields of the form"""
 
@@ -76,10 +90,34 @@ def _text(description: str) -> dict[str, Any]:
     return {"type": "string", "description": description}
 
 
-def answer_schema(forms: list[FormOut], categories: list[Category]) -> dict[str, Any]:
+_SETUP: dict[str, Any] = {
+    "name": _text("O nome do que é cadastrado: pagador, categoria ou tipo de serviço"),
+    "contact": _text("Telefone ou email do pagador"),
+    "fields": {
+        "type": "array",
+        "description": "Campos novos de um tipo de serviço",
+        "items": {
+            "type": "object",
+            "properties": {
+                "label": _text(""),
+                "type": _one_of(FieldType),
+                "unit": _text(""),
+                "options": {"type": "array", "items": {"type": "string"}},
+            },
+            "required": ["label", "type"],
+        },
+    },
+}
+
+
+def answer_schema(
+    forms: list[FormOut],
+    categories: list[Category],
+    setups: Iterable[str] = (),
+) -> dict[str, Any]:
     """In the part of JSON Schema that every provider takes."""
     properties: dict[str, Any] = {
-        "kind": _one_of(["service", "expense"]),
+        "kind": _one_of(["service", "expense", *setups]),
         "form": _one_of(form.name for form in forms),
         "date": _text("AAAA-MM-DD"),
         "status": _one_of(ServiceStatus),
@@ -106,6 +144,8 @@ def answer_schema(forms: list[FormOut], categories: list[Category]) -> dict[str,
         "supplier": _text("Onde foi a despesa"),
         "description": _text("O que é a despesa"),
     }
+    if setups:
+        properties |= _SETUP
     for form in forms:
         for field in form.active:
             known = properties.get(PREFIX + field.key)

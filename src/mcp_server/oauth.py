@@ -35,6 +35,8 @@ from src.database.models import (
 )
 from src.exceptions.errors import NotFound
 from src.mcp_server.tools import READ, WRITE
+from src.schemas.history import Action, Module
+from src.services import history
 from src.services.access import Member
 from src.utils.secrets import hash_of, new_secret
 
@@ -297,6 +299,9 @@ async def answer_request(member: Member, secret: str, can_write: bool) -> str:
         found.person_id = member.person_id
         found.company_id = member.company_id
         found.expires_at = _in(minutes=5)
+        client = await db.get(OAuthClient, found.client_id)
+        name = (client.info.get("client_name") if client else "") or ""
+        _tell(db, member, Action.CREATED, name, can_write)
     return construct_redirect_uri(
         str(params.redirect_uri),
         code=code,
@@ -352,7 +357,14 @@ async def new_key(member: Member, name: str, can_write: bool) -> tuple[Connectio
             )
         )
         await db.refresh(connection)
+        _tell(db, member, Action.CREATED, name, can_write)
     return connection, key
+
+
+def _tell(db, member: Member, action: Action, name: str, can_write: bool) -> None:
+    history.record(
+        db, member, Module.CONNECTIONS, action, target=name, can_write=can_write
+    )
 
 
 async def connections_of(member: Member) -> list[Connection]:
@@ -371,12 +383,15 @@ async def connections_of(member: Member) -> list[Connection]:
 
 async def disconnect(member: Member, connection_id: UUID) -> None:
     async with system() as db:
-        gone = await db.execute(
-            delete(Connection).where(
+        gone = await db.scalar(
+            delete(Connection)
+            .where(
                 Connection.id == connection_id,
                 Connection.company_id == member.company_id,
                 Connection.person_id == member.person_id,
             )
+            .returning(Connection)
         )
-    if not gone.rowcount:  # type: ignore[attr-defined]
-        raise NotFound()
+        if not gone:
+            raise NotFound()
+        _tell(db, member, Action.REMOVED, gone.name, WRITE in gone.scopes)

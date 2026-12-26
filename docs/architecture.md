@@ -87,7 +87,7 @@ sequenceDiagram
 - `gestao_tenant` doesn't own the tables, so the rules also hold for a query that forgets the company.
 - The foreign keys carry the company too: a service can't point to a customer of another one.
 - Who takes care of the platform can look at any company. It only works for reading, and each day of a visit is written
-  in `platform_visits`, which the company sees in its settings.
+  in `platform_visits`, for who takes care of the platform.
 
 ## 3. Forms and prices
 
@@ -123,10 +123,23 @@ erDiagram
     companies ||--o{ captures : "what the AI read"
     captures ||--o{ capture_reviews : "what the person corrected"
     companies ||--o{ ai_calls : "tokens, cost, time"
+    companies ||--o{ events : "who did what"
     companies ||--o{ platform_visits : "looked at by"
 ```
 
 The photos and the audios aren't kept: only what was read in them.
+
+**Nothing is lost by a wrong press.** Services, expenses and companies that are deleted only get a `deleted_at`, and
+payers and types of service are put away. They leave every list and total, and can come back. A company that was deleted
+can also be erased for good by its admin, which takes all of its data.
+
+**`events` is the history of each company**: who logged in, was invited, came in, or created, changed, deleted, restored,
+shared or downloaded something, with the values before and after. Each one is written in the same transaction as the
+change, by `services/history.py`. The role that writes them can only add and read, so nobody rewrites the past. Only the
+admins of the company see it.
+
+A service needs something to say which one it was (who pays, a field or the notes) and a price. One that is scheduled can
+still be without the price, and a free one is a closed price of zero.
 
 ## 5. From a change to production
 

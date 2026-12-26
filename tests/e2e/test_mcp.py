@@ -177,7 +177,7 @@ async def test_tools_see_what_the_person_sees(make_office, nobody):
         "create_service",
         form="guincho",
         date="2026-12-13",
-        values=values(km=60, exit_fee=180, km_rate=3.4),
+        values=values(km=60, exit_fee=180, km_rate=3.4, protocol="A1"),
         extras=[{"name": "Patins", "amount": 250}],
     )
     saved = created["structuredContent"]
