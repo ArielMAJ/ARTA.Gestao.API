@@ -250,3 +250,9 @@ def test_who_cannot_change_the_company_only_writes_services():
     kinds = schema["properties"]["records"]["items"]["properties"]["kind"]["enum"]
     assert kinds == ["service", "expense", "request"]
     assert setup(OFFICE, kind="category", name="Fardas").kind == "service"
+
+
+def test_a_bill_that_still_has_to_be_paid():
+    bill = {"kind": "expense", "category": "electricity", "written_total": 350}
+    for status, is_paid in (("scheduled", False), ("paid", True), ("done", True)):
+        assert draft(**bill, status=status).fields["paid"] is is_paid
