@@ -7,6 +7,7 @@ import asyncio
 import base64
 import json
 import time
+from collections.abc import Callable
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import Any, Protocol
@@ -68,6 +69,11 @@ class Reply:
     used_fallback: bool = False
 
 
+NO_SIGNATURE = {"google": {"thought_signature": "skip_thought_signature_validator"}}
+Hear = Callable[[str | None], None]
+"""Gets each piece of the text while it is written. `None` when it begins again"""
+
+
 class ModelError(Exception):
     def __init__(self, reason: str, can_retry: bool):
         super().__init__(reason)
@@ -82,6 +88,7 @@ class Provider(Protocol):
         messages: list[Message],
         schema: dict[str, Any] | None,
         tools: list[Tool],
+        hear: Hear | None = None,
     ) -> Reply: ...
 
 
@@ -101,7 +108,9 @@ class Gateway:
     def is_ready(self) -> bool:
         return bool(Config.AI_GATEWAY_API_KEY or oidc_token.get())
 
-    async def generate(self, model, system, messages, schema, tools) -> Reply:
+    async def generate(
+        self, model, system, messages, schema, tools, hear=None
+    ) -> Reply:
         body: dict[str, Any] = {
             "model": model,
             "messages": [
@@ -126,24 +135,73 @@ class Gateway:
                 }
                 for tool in tools
             ]
+        if hear:
+            body |= {"stream": True, "stream_options": {"include_usage": True}}
         key = Config.AI_GATEWAY_API_KEY or oidc_token.get()
+        request = self._client.build_request(
+            "POST",
+            f"{Config.AI_GATEWAY_URL}/chat/completions",
+            json=body,
+            headers={"Authorization": f"Bearer {key}"},
+        )
         try:
-            response = await self._client.post(
-                f"{Config.AI_GATEWAY_URL}/chat/completions",
-                json=body,
-                headers={"Authorization": f"Bearer {key}"},
-            )
+            response = await self._client.send(request, stream=bool(hear))
+            try:
+                if not response.is_success:
+                    status = response.status_code
+                    raise ModelError(
+                        f"status {status}", status in (404, 408, 429) or status > 499
+                    )
+                written = (
+                    await self._listen(response, hear) if hear else response.json()
+                )
+            finally:
+                await response.aclose()
+            return self._reply(model, written)
         except httpx.HTTPError as error:
             raise ModelError(type(error).__name__, can_retry=True) from None
-        if not response.is_success:
-            status = response.status_code
-            raise ModelError(
-                f"status {status}", status in (404, 408, 429) or status > 499
-            )
-        try:
-            return self._reply(model, response.json())
-        except (KeyError, IndexError, TypeError, ValueError):
+        except (KeyError, IndexError, TypeError, ValueError, AttributeError):
             raise ModelError("strange answer", can_retry=True) from None
+
+    @staticmethod
+    async def _listen(response: httpx.Response, hear: Hear) -> dict[str, Any]:
+        """Puts the pieces together, as the answer that comes at once"""
+        text, has_ended = "", False
+        calls: dict[int, dict[str, Any]] = {}
+        whole: dict[str, Any] = {}
+        async for line in response.aiter_lines():
+            if not line.startswith("data:") or line.endswith("[DONE]"):
+                continue
+            piece = json.loads(line[5:])
+            if "error" in piece:
+                raise ModelError("stopped in the middle", can_retry=True)
+            whole |= {key: piece[key] for key in ("model", "usage") if piece.get(key)}
+            for choice in piece.get("choices") or ():
+                has_ended = has_ended or bool(choice.get("finish_reason"))
+                delta = choice.get("delta") or {}
+                if said := delta.get("content"):
+                    text += said
+                    hear(said)
+                for part in delta.get("tool_calls") or ():
+                    call = calls.setdefault(
+                        part.get("index", len(calls)),
+                        {"id": "", "function": {"name": "", "arguments": ""}},
+                    )
+                    call["id"] = part.get("id") or call["id"]
+                    if part.get("extra_content"):
+                        call["extra_content"] = part["extra_content"]
+                    function = part.get("function") or {}
+                    call["function"]["name"] += function.get("name") or ""
+                    call["function"]["arguments"] += function.get("arguments") or ""
+        if not has_ended:
+            raise ModelError("stopped in the middle", can_retry=True)
+        if calls:
+            # Gemini refuses its own call without what it thought. It has this value for
+            # when that was lost on the way
+            first = calls[min(calls)]
+            first.setdefault("extra_content", NO_SIGNATURE)
+        message = {"content": text, "tool_calls": [calls[key] for key in sorted(calls)]}
+        return {**whole, "choices": [{"message": message}]}
 
     @staticmethod
     def _message(message: Message) -> dict[str, Any]:
@@ -232,7 +290,9 @@ class Gemini:
             **({"api_key": Config.GEMINI_API_KEY} if Config.GEMINI_API_KEY else {})
         )
 
-    async def generate(self, model, system, messages, schema, tools) -> Reply:
+    async def generate(
+        self, model, system, messages, schema, tools, hear=None
+    ) -> Reply:
         from google.genai import errors, types
 
         config = types.GenerateContentConfig(
@@ -269,7 +329,10 @@ class Gemini:
             raise ModelError(f"status {code}", can_retry) from None
         except (TimeoutError, httpx.HTTPError) as error:
             raise ModelError(type(error).__name__, can_retry=True) from None
-        return self._reply(model, response)
+        reply = self._reply(model, response)
+        if hear and reply.text:
+            hear(reply.text)
+        return reply
 
     @staticmethod
     def _content(message: Message):
@@ -350,6 +413,7 @@ async def generate(
     schema: dict[str, Any] | None = None,
     tools: list[Tool] | None = None,
     model: str = "",
+    hear: Hear | None = None,
 ) -> Reply:
     """Asks the model, and another one when the first can't answer now."""
     if not provider().is_ready:
@@ -361,12 +425,14 @@ async def generate(
     for index, name in enumerate(names):
         try:
             reply = await provider().generate(
-                name, system, messages, schema, tools or []
+                name, system, messages, schema, tools or [], hear
             )
         except ModelError as error:
             logger.error(f"Model {name} failed: {error}")
             if not error.can_retry:
                 break
+            if hear:
+                hear(None)
             continue
         return Reply(
             **{

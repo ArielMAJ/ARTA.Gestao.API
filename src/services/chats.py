@@ -1,0 +1,261 @@
+"""
+The conversations with the assistant. Each one is of a person inside of a company, so
+the wall between companies holds here too, and nobody else in the company sees them.
+"""
+
+from collections import defaultdict
+from datetime import UTC, datetime, timedelta
+from uuid import UUID, uuid4
+
+from sqlalchemy import delete, func, or_, select, update
+from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from src.database.engine import tenant
+from src.database.models import Capture, CaptureReview, Chat, ChatMessage
+from src.exceptions.errors import ApiError, NotFound
+from src.schemas.chats import ChatOut, ChatPage, MessageOut, WholeChat
+from src.services.access import Member
+
+REMEMBERED = 20
+"""Messages that go back to the model. All of a long one would only cost more"""
+LONGEST = 400
+SILENCE = timedelta(seconds=40)
+"""Who is writing says so more often than this. After it, nobody is"""
+STOPPED = "ANSWER_STOPPED"
+
+
+def _mine(member: Member):
+    return Chat.company_id == member.company_id, Chat.person_id == member.person_id
+
+
+def _is_alive(message: ChatMessage) -> bool:
+    return datetime.now(UTC) - message.updated_at < SILENCE
+
+
+async def search(member: Member, words: str, limit: int, offset: int) -> ChatPage:
+    where = [*_mine(member)]
+    if words:
+        said = select(ChatMessage.chat_id).where(
+            ChatMessage.company_id == member.company_id,
+            ChatMessage.text.icontains(words, autoescape=True),
+        )
+        where.append(
+            or_(Chat.title.icontains(words, autoescape=True), Chat.id.in_(said))
+        )
+    writing = (
+        select(ChatMessage.id)
+        .where(
+            ChatMessage.chat_id == Chat.id,
+            ChatMessage.state == "writing",
+            ChatMessage.updated_at > datetime.now(UTC) - SILENCE,
+        )
+        .exists()
+    )
+    async with tenant(member.company_id) as db:
+        count = await db.scalar(select(func.count()).select_from(Chat).where(*where))
+        rows = await db.execute(
+            select(Chat, writing)
+            .where(*where)
+            .order_by(Chat.updated_at.desc(), Chat.id)
+            .limit(limit)
+            .offset(offset)
+        )
+        items = [
+            ChatOut(
+                id=chat.id,
+                title=chat.title,
+                updated_at=chat.updated_at,
+                is_writing=is_writing,
+            )
+            for chat, is_writing in rows
+        ]
+    return ChatPage(items=items, count=count or 0)
+
+
+async def read(member: Member, chat_id: UUID) -> WholeChat:
+    async with tenant(member.company_id) as db:
+        chat = await db.scalar(select(Chat).where(Chat.id == chat_id, *_mine(member)))
+        if not chat:
+            raise NotFound()
+        found = await db.scalars(
+            select(ChatMessage)
+            .where(ChatMessage.chat_id == chat_id)
+            .order_by(ChatMessage.position)
+        )
+        messages = await _with_drafts(db, list(found))
+    return WholeChat(
+        id=chat.id,
+        title=chat.title,
+        updated_at=chat.updated_at,
+        is_writing=any(one.state == "writing" for one in messages),
+        messages=messages,
+    )
+
+
+async def message(member: Member, message_id: UUID) -> MessageOut | None:
+    async with tenant(member.company_id) as db:
+        found = await db.get(ChatMessage, message_id)
+        return (await _with_drafts(db, [found]))[0] if found else None
+
+
+async def _with_drafts(
+    db: AsyncSession, messages: list[ChatMessage]
+) -> list[MessageOut]:
+    ids = [one.capture_id for one in messages if one.capture_id]
+    captures: dict[UUID, Capture] = {}
+    settled: dict[UUID, dict[int, str]] = defaultdict(dict)
+    if ids:
+        found = await db.scalars(select(Capture).where(Capture.id.in_(ids)))
+        captures = {one.id: one for one in found}
+        for one in captures.values():
+            settled[one.id] = {int(key): how for key, how in one.settled.items()}
+        # What was saved says it by itself, if the app closed before telling
+        saved = await db.execute(
+            select(CaptureReview.capture_id, CaptureReview.position).where(
+                CaptureReview.capture_id.in_(ids)
+            )
+        )
+        for capture_id, position in saved:
+            settled[capture_id][position] = "saved"
+    answers = []
+    for one in messages:
+        kept = captures.get(one.capture_id) if one.capture_id else None
+        shown = MessageOut.model_validate(one)
+        if one.state == "writing" and not _is_alive(one):
+            shown.state, shown.problem = "failed", STOPPED
+        if kept:
+            shown.drafts, shown.settled = kept.drafts, settled[kept.id]
+        answers.append(shown)
+    return answers
+
+
+async def begin(
+    member: Member, chat_id: UUID, text: str, files: int
+) -> tuple[bool, UUID, list[ChatMessage]]:
+    """
+    Keeps what the person said, and the place of the answer. Says if the conversation is
+    new, which message will be the answer, and what the model has to remember.
+    """
+    now = datetime.now(UTC)
+    async with tenant(member.company_id) as db:
+        made = await db.scalar(
+            insert(Chat)
+            .values(
+                id=chat_id,
+                company_id=member.company_id,
+                person_id=member.person_id,
+                title=first_title(text),
+            )
+            .on_conflict_do_nothing()
+            .returning(Chat.id)
+        )
+        # One message at a time in each conversation
+        chat = await db.scalar(
+            select(Chat).where(Chat.id == chat_id, *_mine(member)).with_for_update()
+        )
+        if not chat:
+            raise NotFound()
+        before = list(
+            await db.scalars(
+                select(ChatMessage)
+                .where(ChatMessage.chat_id == chat_id)
+                .order_by(ChatMessage.position.desc())
+                .limit(REMEMBERED)
+            )
+        )[::-1]
+        if before and before[-1].state != "done":
+            if before[-1].state == "writing" and _is_alive(before[-1]):
+                raise ApiError(
+                    "The last answer isn't ready.", code="STILL_ANSWERING", status=409
+                )
+            # Asked again, instead of a question without an answer in the middle
+            for failed in before[-2:]:
+                await db.delete(failed)
+            await db.flush()
+            before = before[:-2]
+        position = before[-1].position + 1 if before else 0
+        if position >= LONGEST:
+            raise ApiError(
+                "This conversation is too long.", code="CHAT_TOO_LONG", status=409
+            )
+        chat.updated_at = now
+        base = {"company_id": member.company_id, "chat_id": chat_id, "updated_at": now}
+        said = ChatMessage(
+            id=uuid4(), position=position, role="user", text=text, files=files, **base
+        )
+        answer = ChatMessage(
+            id=uuid4(), position=position + 1, role="model", state="writing", **base
+        )
+        db.add_all([said, answer])
+        remembered = [*before, said][-REMEMBERED:]
+        # A conversation begins with the person
+        while remembered[0].role != "user":
+            remembered.pop(0)
+    return bool(made) or not before, answer.id, remembered
+
+
+async def write(member: Member, message_id: UUID, **fields: object) -> bool:
+    """While it is being written. What is already over doesn't change, nor what was
+    deleted meanwhile."""
+    async with tenant(member.company_id) as db:
+        changed = await db.execute(
+            update(ChatMessage)
+            .where(ChatMessage.id == message_id, ChatMessage.state == "writing")
+            .values(updated_at=datetime.now(UTC), **fields)
+        )
+        return bool(changed.rowcount)
+
+
+async def rename(member: Member, chat_id: UUID, title: str) -> None:
+    async with tenant(member.company_id) as db:
+        changed = await db.execute(
+            update(Chat).where(Chat.id == chat_id, *_mine(member)).values(title=title)
+        )
+        if not changed.rowcount:
+            raise NotFound()
+
+
+async def give_title(
+    member: Member, chat_id: UUID, title: str, instead_of: str
+) -> bool:
+    """The one that the person chose meanwhile stays."""
+    async with tenant(member.company_id) as db:
+        changed = await db.execute(
+            update(Chat)
+            .where(Chat.id == chat_id, Chat.title == instead_of, *_mine(member))
+            .values(title=title)
+        )
+        return bool(changed.rowcount)
+
+
+async def remove(member: Member, chat_id: UUID) -> None:
+    async with tenant(member.company_id) as db:
+        gone = await db.execute(delete(Chat).where(Chat.id == chat_id, *_mine(member)))
+        if not gone.rowcount:
+            raise NotFound()
+
+
+async def settle(member: Member, capture_id: UUID, position: int, how: str) -> None:
+    """So that what was saved or left out isn't offered again when it is opened."""
+    async with tenant(member.company_id) as db:
+        kept = await db.scalar(
+            select(Capture)
+            .where(
+                Capture.id == capture_id,
+                Capture.company_id == member.company_id,
+                Capture.created_by == member.person_id,
+            )
+            .with_for_update()
+        )
+        if not kept or position >= len(kept.drafts):
+            raise NotFound()
+        kept.settled = {**kept.settled, str(position): how}
+
+
+def first_title(text: str, longest: int = 60) -> str:
+    """Until there is a better one."""
+    line = " ".join(text.split())
+    if len(line) <= longest:
+        return line
+    return line[:longest].rsplit(" ", 1)[0].rstrip(",.;:") + "…"

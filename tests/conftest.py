@@ -39,6 +39,28 @@ from src.utils import rate_limits
 ids = count(100)
 
 
+def in_pieces(reply: dict) -> bytes:
+    """The same answer, as the gateway writes it little by little."""
+    message = reply["choices"][0]["message"]
+    text = message["content"]
+    deltas: list[dict] = [{"content": text[i : i + 5]} for i in range(0, len(text), 5)]
+    for index, call in enumerate(message.get("tool_calls", ())):
+        name, given = call["function"]["name"], call["function"]["arguments"]
+        begins = {"index": index, "id": call["id"], "function": {"name": name}}
+        if thought := call.get("extra_content"):
+            begins["extra_content"] = thought
+        deltas.append({"tool_calls": [begins]})
+        for part in (given[:4], given[4:]):
+            deltas.append(
+                {"tool_calls": [{"index": index, "function": {"arguments": part}}]}
+            )
+    pieces = [{"choices": [{"delta": delta}]} for delta in deltas]
+    pieces.append({"choices": [{"delta": {}, "finish_reason": "stop"}]})
+    pieces.append({"model": reply["model"], "choices": [], "usage": reply["usage"]})
+    lines = [f"data: {json.dumps(piece)}\n\n" for piece in pieces]
+    return "".join([*lines, "data: [DONE]\n\n"]).encode()
+
+
 class World:
     """The other services, and what was asked of them."""
 
@@ -49,6 +71,8 @@ class World:
         self.emails: list[dict] = []
         self.answers: list[dict | int] = []
         self.asked: list[dict] = []
+        self.pieces = b""
+        """What it writes when it stops in the middle: the answer 200"""
         self.sso: dict[str, httpx.Response] = {}
         """What ARTA.SSO answers in other addresses"""
         self.sent_to_sso: list[tuple[str, dict, str]] = []
@@ -84,8 +108,12 @@ class World:
             case "gateway":
                 self.asked.append(json.loads(request.content))
                 reply = self.answers.pop(0)
+                if reply == 200:
+                    return httpx.Response(200, content=self.pieces)
                 if isinstance(reply, int):
                     return httpx.Response(reply)
+                if self.asked[-1].get("stream"):
+                    return httpx.Response(200, content=in_pieces(reply))
                 return httpx.Response(200, json=reply)
         raise AssertionError(request.url)
 

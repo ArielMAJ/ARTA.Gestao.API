@@ -19,6 +19,7 @@ from src.database.models.business import (
     ServiceShare,
     Settings,
 )
+from src.database.models.chats import Chat, ChatMessage
 from src.database.models.connections import (
     Connection,
     ConnectionToken,
@@ -31,6 +32,8 @@ __all__ = [
     "Base",
     "Capture",
     "CaptureReview",
+    "Chat",
+    "ChatMessage",
     "Company",
     "Connection",
     "ConnectionToken",
