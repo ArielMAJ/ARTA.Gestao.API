@@ -227,6 +227,7 @@ class AdminCompany(Output):
     id: UUID
     cnpj: str
     name: str
+    currency: str
     people: int
     created_at: datetime
     suspended: bool
