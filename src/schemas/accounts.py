@@ -74,6 +74,8 @@ class LoginMethods(Output):
     github: ArtaLogin | None = None
     arta: ArtaLogin | None = None
     """Where to send the person, in each one"""
+    registration: Literal["list", "nobody", "full"] | None = None
+    """Who can't create an account now. Empty when everyone can"""
 
 
 class ArtaCodeIn(Input):

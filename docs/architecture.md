@@ -37,7 +37,7 @@ sequenceDiagram
     participant A as API
     participant S as ARTA.SSO
     W->>A: GET /auth/methods
-    A-->>W: password, and the others that are on in the panel
+    A-->>W: password, and the others that are on in the panel, and who can create an account
     W-->>P: goes to ARTA, which goes on to Google, Apple or GitHub, with state and PKCE kept in the tab
     P->>S: logs in, and agrees once
     S-->>W: /login/arta, with a code
