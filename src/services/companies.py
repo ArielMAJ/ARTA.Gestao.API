@@ -197,6 +197,14 @@ async def erase(user: User, company_id: UUID, cnpj: str) -> None:
         await db.delete(company)
 
 
+async def current(member: Member) -> CompanyChange:
+    async with system() as db:
+        company = await db.get_one(Company, member.company_id)
+        return CompanyChange(
+            **{name: getattr(company, name) for name in CompanyChange.model_fields}
+        )
+
+
 async def team(member: Member) -> TeamOut:
     async with system() as db:
         people = await db.execute(
@@ -223,7 +231,7 @@ async def team(member: Member) -> TeamOut:
         )
 
 
-def _require_above(member: Member, role: Role) -> None:
+def require_above(member: Member, role: Role) -> None:
     """The admins take care of everyone, and managers only of the staff."""
     if member.role is Role.ADMIN:
         return
@@ -249,7 +257,7 @@ async def _require_another_admin(db, member: Member, person_id: int) -> None:
 async def invite(
     member: Member, new: InvitationIn, authorization: str
 ) -> NewInvitation:
-    _require_above(member, new.role)
+    require_above(member, new.role)
     await consume("invite", member.company_id)
     secret, token_hash = new_secret()
     expires_at = datetime.now(UTC) + timedelta(days=INVITATION_DAYS)
@@ -276,7 +284,7 @@ async def invite(
             )
         )
         if before:
-            _require_above(member, Role(before))
+            require_above(member, Role(before))
         # Inviting again gives another link, and the one before stops working
         invitation = await db.scalar(
             insert(Invitation)
@@ -318,7 +326,7 @@ async def cancel_invitation(member: Member, invitation_id: UUID) -> None:
         invitation = await db.get(Invitation, invitation_id)
         if not invitation or invitation.company_id != member.company_id:
             raise NotFound()
-        _require_above(member, Role(invitation.role))
+        require_above(member, Role(invitation.role))
         history.record(
             db,
             member,
@@ -407,7 +415,7 @@ async def remove_person(member: Member, person_id: int) -> None:
         if not one:
             raise NotFound()
         if person_id != member.person_id:
-            _require_above(member, Role(one.role))
+            require_above(member, Role(one.role))
         await _require_another_admin(db, member, person_id)
         person = await db.get_one(Person, person_id)
         left = person_id == member.person_id

@@ -456,16 +456,55 @@ async def _tell(
     )
 
 
+class _OnlyLooking(Exception):
+    """Ends a transaction without keeping what it did."""
+
+    def __init__(self, changes: list[dict]) -> None:
+        self.changes = changes
+
+
+async def _put_service(
+    db: AsyncSession, member: Member, service_id: UUID, new: ServiceIn
+) -> tuple[Service, list[dict]]:
+    found = await _editable_service(db, member, service_id)
+    before = await _snapshot(db, found)
+    for field, value in (await _columns(db, new, found)).items():
+        setattr(found, field, value)
+    await db.flush()
+    return found, _compare(before, await _snapshot(db, found))
+
+
+async def preview_service(
+    member: Member, service_id: UUID, new: ServiceIn
+) -> list[dict]:
+    """What would change, with every check of really changing it."""
+    try:
+        async with tenant(member.company_id) as db:
+            _, changed = await _put_service(db, member, service_id, new)
+            raise _OnlyLooking(changed)
+    except _OnlyLooking as looked:
+        return looked.changes
+
+
+async def service_name(member: Member, service_id: UUID) -> str:
+    async with tenant(member.company_id) as db:
+        found = await _find(
+            db, Service, Service.id == service_id, visible_services(member)
+        )
+        return await _name_of(db, found)
+
+
+async def preview_new(member: Member, new: ServiceIn) -> dict[str, object]:
+    async with tenant(member.company_id) as db:
+        return await _columns(db, new)
+
+
 async def change_service(
     member: Member, service_id: UUID, new: ServiceIn
 ) -> ServiceDetails:
     async with tenant(member.company_id) as db:
-        found = await _editable_service(db, member, service_id)
-        before = await _snapshot(db, found)
-        for field, value in (await _columns(db, new, found)).items():
-            setattr(found, field, value)
-        await db.flush()
-        if changed := _compare(before, await _snapshot(db, found)):
+        found, changed = await _put_service(db, member, service_id, new)
+        if changed:
             await _tell(db, member, found, Action.CHANGED, changes=changed)
         return await _details(db, member, service_id)
 
@@ -666,6 +705,22 @@ async def save_expense(
             select(Person.name).where(Person.id == expense.created_by)
         )
         return _expense_out(member, expense, name or "")
+
+
+async def preview_expense(
+    member: Member, expense_id: UUID, new: ExpenseIn
+) -> list[dict]:
+    try:
+        async with tenant(member.company_id) as db:
+            await forms.require_category(db, new.category)
+            found = await _editable_expense(db, member, expense_id)
+            before = await _expense_snapshot(db, found)
+            for field, value in new.model_dump(exclude={"capture"}).items():
+                setattr(found, field, value)
+            await db.flush()
+            raise _OnlyLooking(_compare(before, await _expense_snapshot(db, found)))
+    except _OnlyLooking as looked:
+        return looked.changes
 
 
 async def delete_expense(member: Member, expense_id: UUID) -> None:

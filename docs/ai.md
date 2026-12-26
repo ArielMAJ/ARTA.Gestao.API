@@ -52,8 +52,23 @@ The tools are the same for the assistant of the app and for others: `/mcp` is a
 | `describe_company` | Its forms, how prices are made, its categories |
 | `list_partners` | Who pays, and the agreed prices |
 | `quote_service` | How much a service would be. The model doesn't do sums |
-| `create_service`, `create_expense` | In the app they make a draft. By MCP they save, and only if the person allowed writing |
-| `change_service` | Marks one as billed or paid. Only by MCP, with the same permission |
+| `list_team`, `list_deleted` | Who has access, and what can still be restored |
+| `create_service`, `create_expense` | Something new |
+| `change_service`, `change_expense` | Any part of one that exists |
+| `save_partner`, `save_service_type`, `save_category`, `save_glossary`, `change_company` | How the company works |
+| `remove_item`, `restore_item` | All of it can come back |
+| `invite_person`, `change_access`, `remove_person` | Who has access. Only confirmed in the app |
+
+Nothing is saved without a yes. `ai/proposals.py` makes each change into a draft, with what it was and what it will be:
+
+- **In the app** (assistant, audio, photo, text, or "Adjust with AI" in one service or expense) the draft is a card. The
+  person confirms it, corrects it or leaves it out, and the app saves it as any other change.
+- **By MCP** the first call only answers what would be saved. It is saved with `confirmed`, after the person agreed. For
+  who has access there is no `confirmed`: the answer is a link to the card in the app.
+
+An audio can have everything at once. What happened is read directly, and what is about something that exists already
+(`request`) goes to the assistant, which looks for it. Each one can only propose what its person can do, and this is
+checked again when it is saved.
 
 ```mermaid
 sequenceDiagram

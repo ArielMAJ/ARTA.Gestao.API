@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, File, Form, UploadFile
 from pydantic import Field, TypeAdapter, ValidationError
 
 from src.ai import assistant, capture
+from src.ai.listen import adjust, listen
 from src.ai.models import File as MediaFile
 from src.database.models import Capture
 from src.exceptions.errors import ApiError, NotFound
@@ -54,6 +55,11 @@ def _today(day: date | None) -> date:
     return day if day and abs((day - today).days) <= 1 else today
 
 
+_HEX = "[0-9a-f]"
+ABOUT = rf"^(services|expenses)/{_HEX}{{8}}(-{_HEX}{{4}}){{3}}-{_HEX}{{12}}$"
+"""The address of what is open"""
+
+
 @router.post("/companies/{company_id}/captures", dependencies=changes)
 async def read(
     member: CurrentMember,
@@ -61,18 +67,27 @@ async def read(
     note: Annotated[str, Form(max_length=capture.MAX_TEXT)] = "",
     today: Annotated[date | None, Form()] = None,
     capture_id: Annotated[UUID | None, Form()] = None,
+    about: Annotated[
+        str | None,
+        Form(
+            pattern=r"^(services|expenses)/[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$"
+        ),
+    ] = None,
 ) -> CaptureOut:
     """Reads photos, an audio or a text, and answers with drafts to confirm. With an id
-    chosen by the app, it can ask for them later, if it was closed meanwhile."""
+    chosen by the app, it can ask for them later, if it was closed meanwhile. With
+    `about`, it is what to change in one service or expense."""
     await features.require(member.email, features.CAPTURE)
     if capture_id and (known := await capture.find(member, capture_id)):
         return _capture_out(known)
     media = await _read_files(files)
     if not media and not note.strip():
         raise ApiError("There is nothing to read.", code="NOTHING_FOUND", status=422)
-    kept = await capture.capture(
-        member, note.strip().replace("\0", ""), media, _today(today), capture_id
-    )
+    said = note.strip().replace("\0", "")
+    if about:
+        kept = await adjust(member, about, said, media, _today(today), capture_id)
+    else:
+        kept = await listen(member, said, media, _today(today), capture_id)
     return _capture_out(kept)
 
 

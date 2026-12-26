@@ -20,7 +20,7 @@ from uuid import UUID, uuid4
 
 from sqlalchemy import select
 
-from src.ai import calls, prompts, setup
+from src.ai import prompts, setup
 from src.ai.models import File, Message, Reply
 from src.ai.office import Draft, Office, Read, find_named, find_partner, short, simple
 from src.ai.reading import SETUP_KINDS, Record, answer_schema, to_record
@@ -29,7 +29,7 @@ from src.database.models import Capture
 from src.exceptions.errors import ApiError
 from src.schemas.fields import reasonable_date
 from src.schemas.forms import FieldType, FormOut, LineKind, read_value
-from src.services import business, credits, forms, pricing
+from src.services import business, forms, pricing
 from src.services.access import Member
 from src.utils.enums import Role, ServiceStatus
 
@@ -89,6 +89,8 @@ def _money(value: float | None) -> str | None:
 
 def to_draft(record: Record, office: Office, today: date) -> Draft:
     """Checks one record, and fills in what the agreed rates already say."""
+    if record.kind == "request":
+        return Draft("request", {"text": short(record.description, 2000)})
     if record.kind in office.setups:
         return setup.to_draft(Draft(record.kind, {}), record, office)
     draft = Draft("expense" if record.kind == "expense" else "service", {})
@@ -344,27 +346,6 @@ async def read(ask, text: str, files: list[File], office: Office, today: date) -
 
 def _count(drafts: list[Draft]) -> int:
     return sum(len(draft.problems) + draft.is_bare for draft in drafts)
-
-
-async def capture(
-    member: Member,
-    text: str,
-    files: list[File],
-    today: date,
-    capture_id: UUID | None = None,
-) -> Capture:
-    async def ask(*args, **options) -> Reply:
-        return await calls.generate(member, "capture", *args, **options)
-
-    async with credits.paid(member, credits.action_of(files, alone="text")):
-        found = await read(ask, text, files, await office_of(member), today)
-        drafts = [draft for draft in found.drafts if draft.fields]
-        if not drafts:
-            raise ApiError(
-                "There is no service or expense here.", code="NOTHING_FOUND", status=422
-            )
-        kind = files[0].mime.split("/")[0] if files else "text"
-        return await keep(member, kind, drafts, found.heard, capture_id)
 
 
 async def keep(
