@@ -173,7 +173,14 @@ async def _work(
         with suppress(Exception):
             await chats.write(member, message_id, text="", state="failed", problem=code)
         details = error.details if is_known else {}
-        writer.tell("failed", code=code, seconds=details.get("seconds", 0))
+        writer.tell(
+            "failed",
+            code=code,
+            seconds=details.get("seconds", 0),
+            # Which limit of the AI ended, and until when
+            limit=details.get("limit"),
+            resets_at=details.get("resets_at"),
+        )
     finally:
         await _stop(saving)
         writer.close()
