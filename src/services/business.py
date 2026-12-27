@@ -8,7 +8,7 @@ import csv
 import io
 import re
 from collections.abc import AsyncIterator
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 from uuid import UUID, uuid4
 
@@ -46,7 +46,8 @@ from src.schemas.business import (
 )
 from src.schemas.forms import FieldType, read_values
 from src.schemas.history import Action, Module
-from src.services import forms, history, pricing
+from src.schemas.plans import DeletedOut
+from src.services import forms, history, plans, pricing
 from src.services.access import Member
 from src.utils import cursor, plate
 from src.utils.enums import ServiceStatus, Source
@@ -58,6 +59,8 @@ EXPENSES_ORDER = (Expense.date, Expense.created_at, Expense.id)
 HISTORY_MONTHS = 6
 NOTHING = Decimal("0.00")
 MAX_TOTAL = Decimal(100_000_000)
+RESTORABLE_FOR = timedelta(days=30)
+"""What was deleted and can still come back"""
 
 
 def visible_services(member: Member) -> ColumnElement[bool]:
@@ -99,6 +102,7 @@ async def save_partner(
     member: Member, new: PartnerIn, partner_id: UUID | None = None
 ) -> PartnerOut:
     values = new.model_dump(mode="json")
+    allowed = None if partner_id else await plans.limit(member, "payers")
     try:
         async with tenant(member.company_id) as db:
             if partner_id:
@@ -124,6 +128,7 @@ async def save_partner(
                         ],
                     )
             else:
+                await plans.make_room(db, member.company_id, "payers", allowed)
                 partner = Partner(id=uuid4(), company_id=member.company_id, **values)
                 db.add(partner)
                 history.record(
@@ -143,10 +148,13 @@ async def save_partner(
 
 async def archive_partner(member: Member, partner_id: UUID, archived: bool) -> None:
     """It leaves the lists, and its services stay as they are."""
+    allowed = None if archived else await plans.limit(member, "payers")
     async with tenant(member.company_id) as db:
         partner = await _find(db, Partner, Partner.id == partner_id)
         if archived is (partner.archived_at is not None):
             return
+        if not archived:
+            await plans.make_room(db, member.company_id, "payers", allowed)
         partner.archived_at = func.now() if archived else None  # type: ignore
         action = Action.DELETED if archived else Action.RESTORED
         history.record(db, member, Module.PARTNERS, action, partner.id, partner.name)
@@ -477,7 +485,9 @@ async def create_service(
     member: Member, new: ServiceIn, source: Source = Source.MANUAL
 ) -> ServiceDetails:
     source = Source.CAPTURE if new.capture else source
+    allowed = await plans.limit(member, "records")
     async with tenant(member.company_id) as db:
+        await plans.make_room(db, member.company_id, "records", allowed)
         created = Service(
             id=uuid4(),
             company_id=member.company_id,
@@ -594,12 +604,47 @@ async def delete_service(member: Member, service_id: UUID) -> None:
 
 
 async def restore_service(member: Member, service_id: UUID) -> ServiceDetails:
+    allowed = await plans.limit(member, "records")
     async with tenant(member.company_id) as db:
         found = await _deleted(db, member, Service, service_id)
+        await plans.make_room(db, member.company_id, "records", allowed)
         found.deleted_at = None
         await db.flush()
         await _tell(db, member, found, Action.RESTORED)
         return await _details(db, member, service_id)
+
+
+async def deleted(member: Member) -> list[DeletedOut]:
+    """The newest first. In every plan, as losing data isn't a limit."""
+    found = []
+    async with tenant(member.company_id) as db:
+        for kind, module in (
+            (Service, Module.SERVICES),
+            (Expense, Module.EXPENSES),
+        ):
+            where = [
+                kind.company_id == member.company_id,
+                kind.deleted_at > func.now() - RESTORABLE_FOR,
+            ]
+            if not member.role.sees_everything:
+                where.append(kind.created_by == member.person_id)
+            rows = await db.scalars(
+                select(kind).where(*where).order_by(kind.deleted_at.desc()).limit(MOST)
+            )
+            for one in rows.all():
+                is_service = isinstance(one, Service)
+                found.append(
+                    DeletedOut(
+                        module=module,
+                        id=one.id,
+                        name=await (_name_of if is_service else _expense_name)(db, one),
+                        date=one.date,
+                        total=str(one.total if is_service else one.amount),
+                        deleted_at=one.deleted_at,
+                        ends_at=one.deleted_at + RESTORABLE_FOR,
+                    )
+                )
+    return sorted(found, key=lambda one: one.deleted_at, reverse=True)
 
 
 async def _deleted(db: AsyncSession, member: Member, kind, item_id: UUID):
@@ -608,7 +653,7 @@ async def _deleted(db: AsyncSession, member: Member, kind, item_id: UUID):
         kind,
         kind.id == item_id,
         kind.company_id == member.company_id,
-        kind.deleted_at.is_not(None),
+        kind.deleted_at > func.now() - RESTORABLE_FOR,
     )
     if not _can_edit(member, found.created_by):
         # The same as for what doesn't exist, as they can't see it either
@@ -749,7 +794,9 @@ async def save_expense(
 ) -> ExpenseOut:
     values = new.model_dump(exclude={"capture"})
     source = Source.CAPTURE if new.capture else source
+    allowed = None if expense_id else await plans.limit(member, "records")
     async with tenant(member.company_id) as db:
+        await plans.make_room(db, member.company_id, "records", allowed)
         await forms.require_category(db, new.category)
         action, changed = Action.CREATED, []
         if expense_id:
@@ -804,8 +851,10 @@ async def delete_expense(member: Member, expense_id: UUID) -> None:
 
 
 async def restore_expense(member: Member, expense_id: UUID) -> ExpenseOut:
+    allowed = await plans.limit(member, "records")
     async with tenant(member.company_id) as db:
         found = await _deleted(db, member, Expense, expense_id)
+        await plans.make_room(db, member.company_id, "records", allowed)
         found.deleted_at = None
         await db.flush()
         await _tell_expense(db, member, found, Action.RESTORED)
@@ -825,6 +874,11 @@ async def _expense_snapshot(db: AsyncSession, expense: Expense) -> dict[str, dic
     }
 
 
+async def _expense_name(db: AsyncSession, expense: Expense) -> str:
+    category = await forms.category_name(db, expense.category)
+    return " · ".join(filter(None, [category, expense.supplier or expense.description]))
+
+
 async def _tell_expense(
     db: AsyncSession,
     member: Member,
@@ -833,17 +887,13 @@ async def _tell_expense(
     source: Source = Source.MANUAL,
     **details: object,
 ) -> None:
-    about = [
-        await forms.category_name(db, expense.category),
-        expense.supplier or expense.description,
-    ]
     history.record(
         db,
         member,
         Module.EXPENSES,
         action,
         expense.id,
-        " · ".join(filter(None, about)),
+        await _expense_name(db, expense),
         source,
         total=f"{expense.amount:.2f}",
         date=expense.date.isoformat(),

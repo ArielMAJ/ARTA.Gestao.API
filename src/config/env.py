@@ -37,7 +37,7 @@ def _database_url() -> URL:
 
 class Config:
     ENVIRONMENT = _text("ENVIRONMENT", "DEV")
-    VERSION = "0.25.0"
+    VERSION = "0.26.0"
 
     HOST = _text("APPLICATION_HOST", "127.0.0.1")
     PORT = int(_text("APPLICATION_PORT", "3000"))
@@ -92,6 +92,10 @@ class Config:
     CREDITS_URL = _text("ARTA_CREDITS_URL").rstrip("/")
     CREDITS_API_KEY = _text("ARTA_CREDITS_API_KEY")
     CREDITS_BYPASS_SECRET = _text("ARTA_CREDITS_BYPASS_SECRET")
+    # The plans of the companies. Without it there are no plans and no limits of them
+    BILLING_URL = _text("ARTA_BILLING_URL").rstrip("/")
+    BILLING_API_KEY = _text("ARTA_BILLING_API_KEY")
+    BILLING_BYPASS_SECRET = _text("ARTA_BILLING_BYPASS_SECRET")
     # Who people write to for more credits, and where they can support the project
     OWNER_CONTACT = _text("OWNER_CONTACT")
     OWNER_EMAIL = _text("OWNER_EMAIL")

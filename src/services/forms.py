@@ -20,25 +20,37 @@ from src.schemas.forms import (
     SettingsOut,
 )
 from src.schemas.history import Action, Module
-from src.services import history
+from src.services import history, plans
 from src.services.access import Member
 from src.services.templates import TEMPLATES
 
 MAX_FORMS = 30
+"""Also in the largest plan"""
 
 
 def fields_of(form: Form) -> FormFields:
     return FormFields(fields=form.fields, lines=form.lines)
 
 
-def add_template(db: AsyncSession, company_id: UUID, name: str) -> None:
+def add_template(
+    db: AsyncSession,
+    company_id: UUID,
+    name: str,
+    first: str = "",
+    allowed: int | None = None,
+) -> None:
+    """When the plan doesn't allow all of its forms, `first` is the one that stays, and
+    the others are put away, to come back with another plan."""
     template = TEMPLATES[name]
+    names = sorted((form.name for form in template.forms), key=lambda one: one != first)
+    in_use = names if allowed is None else names[: max(1, allowed)]
     for position, form in enumerate(template.forms):
         db.add(
             Form(
                 id=uuid4(),
                 company_id=company_id,
                 position=position,
+                archived=form.name not in in_use,
                 **form.model_dump(mode="json"),
             )
         )
@@ -66,6 +78,7 @@ async def find(db: AsyncSession, form_id: UUID) -> Form:
 
 async def save(member: Member, new: FormIn, form_id: UUID | None = None) -> FormOut:
     values = new.model_dump(mode="json")
+    allowed = None if form_id else await plans.limit(member, "forms")
     try:
         async with tenant(member.company_id) as db:
             if form_id:
@@ -85,6 +98,7 @@ async def save(member: Member, new: FormIn, form_id: UUID | None = None) -> Form
                         changes=changed,
                     )
             else:
+                await plans.make_room(db, member.company_id, "forms", allowed)
                 count = len((await db.scalars(select(Form.id))).all())
                 if count >= MAX_FORMS:
                     raise ApiError("There are too many forms.", code="TOO_MANY_FORMS")
@@ -148,8 +162,11 @@ def _changes(form: Form, values: dict) -> list[dict] | None:
 
 async def archive(member: Member, form_id: UUID, archived: bool) -> None:
     """It can't be used for new services, and the old ones stay as they are."""
+    allowed = None if archived else await plans.limit(member, "forms")
     async with tenant(member.company_id) as db:
         form = await find(db, form_id)
+        if form.archived and not archived:
+            await plans.make_room(db, member.company_id, "forms", allowed)
         if archived:
             in_use = await db.scalars(
                 select(Form.id).where(Form.id != form_id, ~Form.archived)

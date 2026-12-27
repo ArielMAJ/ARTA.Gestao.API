@@ -6,7 +6,7 @@ same transaction as the change, so one never exists without the other.
 from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
-from datetime import date
+from datetime import date, timedelta
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -16,6 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from src.database.engine import tenant
 from src.database.models import Event, Expense, Form, Partner, Person, Service
 from src.schemas.history import Action, EventOut, HistoryPage, Module
+from src.services import plans
 from src.services.access import Member
 from src.utils import cursor
 from src.utils.enums import Role, Source
@@ -144,6 +145,9 @@ async def events(
         where.append(day >= start)
     if end:
         where.append(day <= end)
+    # The older ones are also taken away little by little, by the database
+    if (days := await plans.history_days(member)) is not None:
+        where.append(Event.created_at > func.now() - timedelta(days=days))
     async with tenant(member.company_id) as db:
         rows = list(
             await db.execute(
