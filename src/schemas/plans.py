@@ -42,6 +42,7 @@ class PlansOut(Output):
     currency: str
     plans: list[PlanOut]
     packs: list[Pack]
+    most_referral_percent: int | None = None
 
 
 class Discount(Output):
@@ -71,8 +72,6 @@ class MyPlan(Output):
     trial_ends_at: datetime | None = None
     period_ends_at: datetime | None = None
     ends_at_period: bool = False
-    next_plan: str | None = None
-    """The one that begins when this period ends"""
     trial_days: int = 0
     discount: Discount | None = None
     code: str = ""
