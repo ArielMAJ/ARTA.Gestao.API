@@ -81,7 +81,7 @@ async def of_person(member: Member) -> SupportOut:
 
 async def read(member: Member, ticket_id: UUID) -> WholeTicket:
     await _require(member, new=False)
-    found = await _support("GET", f"/tickets/{ticket_id}", params=_whose(member))
+    found = await _support("GET", f"/tickets/{_part(ticket_id)}", params=_whose(member))
     return WholeTicket(**found)
 
 
@@ -124,7 +124,7 @@ async def open_ticket(
         "rows": await _rows(member, source, device),
         "logs": _logs(device),
     }
-    found = await _support("PUT", f"/tickets/{ticket_id or uuid4()}", json=body)
+    found = await _support("PUT", f"/tickets/{_part(ticket_id or uuid4())}", json=body)
     return WholeTicket(**found)
 
 
@@ -137,19 +137,19 @@ async def say(
         text = (await _name(member, "", files))[1]
     body = {**_whose(member), "text": text[:LONGEST]}
     body["files"] = await keep_files(member, files)
-    path = f"/tickets/{ticket_id}/messages/{message_id}"
+    path = f"/tickets/{_part(ticket_id)}/messages/{_part(message_id)}"
     return WholeTicket(**await _support("PUT", path, json=body))
 
 
 async def reopen(member: Member, ticket_id: UUID) -> WholeTicket:
     await _require(member, new=False)
-    path = f"/tickets/{ticket_id}/reopen"
+    path = f"/tickets/{_part(ticket_id)}/reopen"
     return WholeTicket(**await _support("POST", path, json=_whose(member)))
 
 
 async def close(member: Member, ticket_id: UUID) -> None:
     await _require(member, new=False)
-    await _support("POST", f"/tickets/{ticket_id}/close", json=_whose(member))
+    await _support("POST", f"/tickets/{_part(ticket_id)}/close", json=_whose(member))
 
 
 # What goes with a ticket
@@ -278,6 +278,14 @@ def _clean(value: Any) -> str:
 
 
 # ARTA.Support
+
+
+def _part(id: UUID) -> str:
+    """Of an address. Only letters and numbers, so that nothing in it leads elsewhere."""
+    part = id.hex
+    if not part.isalnum():
+        raise NotFound()
+    return part
 
 
 async def _support(method: str, path: str, **more: Any) -> Any:
