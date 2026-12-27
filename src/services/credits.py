@@ -13,10 +13,13 @@ from uuid import UUID, uuid4
 
 import httpx
 from loguru import logger
+from sqlalchemy import select
 
 from src.ai.models import File
 from src.ai.sound import seconds_of
 from src.config.env import Config
+from src.database.engine import system
+from src.database.models import Person
 from src.exceptions.errors import ApiError, Unavailable
 from src.schemas.credits import (
     Action,
@@ -26,6 +29,8 @@ from src.schemas.credits import (
     CreditRulesOut,
     CreditsOut,
     OwnRules,
+    PersonShare,
+    SpendingIn,
     Support,
     UsageOut,
     UsedByAction,
@@ -122,6 +127,7 @@ async def _charge(member: Member, action: Action, reference: UUID) -> None:
     body = {
         "owner": _owner(member.company_id, member.company_creator),
         "action": action,
+        "by": str(member.person_id),
     }
     try:
         response = await _credits("POST", f"/uses/{reference}", json=body)
@@ -140,6 +146,7 @@ async def _charge(member: Member, action: Action, reference: UUID) -> None:
             code=code,
             status=status,
             resets_at=detail.get("resets_at"),
+            limit=detail.get("limit"),
         )
     logger.error(f"ARTA.Credits answered {response.status_code} to a charge")
     if response.status_code >= 500:
@@ -170,8 +177,31 @@ async def _write_cost(reference: UUID, cost_usd: float) -> None:
         logger.error(f"The cost was not written: {type(error).__name__}")
 
 
-async def of_company(company_id: UUID, person_id: int) -> CreditsOut:
-    return CreditsOut(**_for_the_app(await _owner_of(company_id, person_id)))
+async def of_company(
+    company_id: UUID, person_id: int, by: int | None = None
+) -> CreditsOut:
+    """The session is of `by`, who is looking."""
+    return CreditsOut(**_for_the_app(await _owner_of(company_id, person_id, by)))
+
+
+async def people(company_id: UUID) -> list[PersonShare]:
+    """How much of the allowance each one used, also who already left the company."""
+    found = await _manage("GET", f"/owners/{company_id}/people")
+    ids = [int(one["person"]) for one in found if one["person"].isdecimal()]
+    async with system() as db:
+        rows = await db.execute(
+            select(Person.id, Person.name).where(Person.id.in_(ids))
+        )
+        names = {str(id): name for id, name in rows}
+    return [
+        PersonShare(name=names.get(one["person"], ""), used=one["used"])
+        for one in found
+    ]
+
+
+async def change_spending(member: Member, new: SpendingIn) -> None:
+    body = {**new.model_dump(), "changed_by": str(member.person_id)}
+    await _manage("PUT", f"/owners/{member.company_id}/spending", json=body)
 
 
 async def history(
@@ -241,6 +271,8 @@ async def give(company_id: UUID, amount: int, given_by: int) -> None:
 
 async def change_company(company_id: UUID, new: OwnRules, changed_by: int) -> None:
     body = {**new.model_dump(), "changed_by": str(changed_by)}
+    if "session_allowance" not in new.model_fields_set:
+        del body["session_allowance"]
     await _manage("PUT", f"/owners/{company_id}/rules", json=body)
 
 
@@ -253,6 +285,8 @@ async def change_rules(new: CreditRules, changed_by: int) -> CreditRulesOut:
     if not new.metered:
         # ARTA.Credits keeps the one that it has
         del body["metered"]
+    if "session_allowance" not in new.model_fields_set:
+        del body["session_allowance"]
     return _rules(await _manage("PUT", "/rules", json=body))
 
 
@@ -284,10 +318,11 @@ def _owner(company_id: UUID, person_id: int) -> dict[str, str]:
     return {"id": str(company_id), "person": str(person_id)}
 
 
-async def _owner_of(company_id: UUID, person_id: int) -> dict[str, Any]:
-    return await _manage(
-        "GET", f"/owners/{company_id}", params={"person": str(person_id)}
-    )
+async def _owner_of(
+    company_id: UUID, person_id: int, by: int | None = None
+) -> dict[str, Any]:
+    params = {"person": str(person_id), "by": str(by or person_id)}
+    return await _manage("GET", f"/owners/{company_id}", params=params)
 
 
 async def _credits(method: str, path: str, **body: object) -> httpx.Response:

@@ -55,6 +55,7 @@ They are in [.env.example](.env.example), with what each one does. Without `ARTA
 | `ai-capture` | Reading photos, audios and texts |
 | `ai-assistant` | The assistant in the app |
 | `mcp` | The connections of other assistants, also the ones that already exist |
+| `plans` | The plans, the bars of what was used, and choosing if the credits are used |
 
 ## Releases
 
