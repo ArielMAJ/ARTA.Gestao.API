@@ -85,7 +85,12 @@ checked again when it is saved.
 **In a conversation it is the same** (`listen.answer`): a message with a photo or an audio is read with the instructions
 of a notebook, and only a question, or what is about something that exists, goes on to the assistant. What was said in an
 audio becomes the message. The files aren't kept, but the model gets back the drafts that it prepared and what the person
-did with each one, so that they can be corrected in words.
+did with each one, so that they can be corrected in words. Each one that waits has a number, and what corrects it says it
+(`replaces`), or is about the same thing: the new one takes its place.
+
+**A conversation can begin in a page** (`about`, such as `expenses/{id}` or `team`). It stays there, whatever is open
+later, and each message says to the model how that is now. In a list, a photo is still read as a notebook. In what is
+being filled in (`new/expense`), the app sends what the form has (`draft`), and what comes back goes to the form.
 
 ```mermaid
 sequenceDiagram

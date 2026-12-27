@@ -19,6 +19,17 @@ ABOUT = (
 )
 
 ONE = "Estou com este registro aberto ({module}), e o pedido é só sobre ele:\n{whole}"
+GONE = "Esta conversa começou em um registro que não existe mais ou que não posso ver."
+NEW = ("service", "expense", "partner", "form")
+WHERE = rf"^({ABOUT[1:-1]}|new/({'|'.join(NEW)}))$"
+"""Where a conversation can begin: also in what is being filled in"""
+
+
+def is_about_one(about: str) -> bool:
+    """Or about the settings. In a list, a photo can be of something new."""
+    return about not in ("", "services", "expenses", "partners")
+
+
 PAGES = {
     "services": "Estou na lista de serviços. O pedido é sobre serviços.",
     "expenses": "Estou na lista de despesas. O pedido é sobre despesas.",

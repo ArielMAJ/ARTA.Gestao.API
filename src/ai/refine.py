@@ -94,22 +94,28 @@ async def refine(
     today: date,
     capture_id: UUID | None = None,
 ) -> Capture:
-    asked = text or "está no arquivo anexado."
-    is_new = draft.kind in ("service", "expense") and not draft.fields.get("id")
     async with credits.paid(member, await credits.action_of(files, alone="text")):
         office = await capture.office_of(member)
-        if is_new:
-            drafts, heard = await _read_again(
-                member, draft, asked, files, office, today
-            )
-        else:
-            drafts, heard = await _propose_again(
-                member, draft, asked, files, office, today
-            )
+        drafts, heard = await prepare(member, draft, text, files, office, today)
         if not drafts:
             raise ApiError(code="NOTHING_FOUND", status=422)
         kind = files[0].mime.split("/")[0] if files else "text"
         return await capture.keep(member, kind, drafts, heard, capture_id)
+
+
+async def prepare(
+    member: Member,
+    draft: DraftIn,
+    text: str,
+    files: list[File],
+    office: Office,
+    today: date,
+) -> tuple[list[Draft], str]:
+    """What it becomes, and what was said in an audio. Keeps nothing."""
+    asked = text or "está no arquivo anexado."
+    is_new = draft.kind in ("service", "expense") and not draft.fields.get("id")
+    again = _read_again if is_new else _propose_again
+    return await again(member, draft, asked, files, office, today)
 
 
 async def _read_again(
