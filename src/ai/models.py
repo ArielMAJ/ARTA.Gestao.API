@@ -67,6 +67,8 @@ class Reply:
     cost_usd: float
     milliseconds: int = 0
     used_fallback: bool = False
+    wasted_usd: float = 0
+    """Of the answers before this one that were of no use, and are paid too"""
 
 
 NO_SIGNATURE = {"google": {"thought_signature": "skip_thought_signature_validator"}}
@@ -75,9 +77,25 @@ Hear = Callable[[str | None], None]
 
 
 class ModelError(Exception):
-    def __init__(self, reason: str, can_retry: bool):
+    def __init__(self, reason: str, can_retry: bool, wasted: Reply | None = None):
         super().__init__(reason)
         self.can_retry = can_retry
+        self.wasted = wasted
+
+
+class NobodyAnswered(Unavailable):
+    """With what it cost, for who writes it down. People don't see it."""
+
+    def __init__(self, wasted_usd: float = 0):
+        super().__init__(code="AI_UNAVAILABLE")
+        self.wasted_usd = wasted_usd
+
+
+def _finished(reply: Reply, has_ended: bool) -> Reply:
+    """An answer that was cut can miss anything, so none of it is used"""
+    if not has_ended:
+        raise ModelError("too long", can_retry=True, wasted=reply)
+    return reply
 
 
 class Provider(Protocol):
@@ -117,6 +135,7 @@ class Gateway:
                 {"role": "system", "content": system},
                 *map(self._message, messages),
             ],
+            "max_tokens": Config.AI_MAX_OUTPUT_TOKENS,
         }
         if schema:
             body["response_format"] = {
@@ -166,7 +185,7 @@ class Gateway:
     @staticmethod
     async def _listen(response: httpx.Response, hear: Hear) -> dict[str, Any]:
         """Puts the pieces together, as the answer that comes at once"""
-        text, has_ended = "", False
+        text, ended = "", ""
         calls: dict[int, dict[str, Any]] = {}
         whole: dict[str, Any] = {}
         async for line in response.aiter_lines():
@@ -177,7 +196,7 @@ class Gateway:
                 raise ModelError("stopped in the middle", can_retry=True)
             whole |= {key: piece[key] for key in ("model", "usage") if piece.get(key)}
             for choice in piece.get("choices") or ():
-                has_ended = has_ended or bool(choice.get("finish_reason"))
+                ended = choice.get("finish_reason") or ended
                 delta = choice.get("delta") or {}
                 if said := delta.get("content"):
                     text += said
@@ -193,7 +212,7 @@ class Gateway:
                     function = part.get("function") or {}
                     call["function"]["name"] += function.get("name") or ""
                     call["function"]["arguments"] += function.get("arguments") or ""
-        if not has_ended:
+        if not ended:
             raise ModelError("stopped in the middle", can_retry=True)
         if calls:
             # Gemini refuses its own call without what it thought. It has this value for
@@ -201,7 +220,7 @@ class Gateway:
             first = calls[min(calls)]
             first.setdefault("extra_content", NO_SIGNATURE)
         message = {"content": text, "tool_calls": [calls[key] for key in sorted(calls)]}
-        return {**whole, "choices": [{"message": message}]}
+        return {**whole, "choices": [{"message": message, "finish_reason": ended}]}
 
     @staticmethod
     def _message(message: Message) -> dict[str, Any]:
@@ -252,11 +271,14 @@ class Gateway:
 
     @staticmethod
     def _reply(model: str, body: dict[str, Any]) -> Reply:
-        message = body["choices"][0]["message"]
+        choice = body["choices"][0]
+        message = choice["message"]
+        # What it was writing when it was cut can't be read
+        is_whole = choice.get("finish_reason") != "length"
         usage = body.get("usage") or {}
         used = usage.get("prompt_tokens", 0), usage.get("completion_tokens", 0)
         cost = usage.get("cost")
-        return Reply(
+        reply = Reply(
             text=message.get("content") or "",
             calls=tuple(
                 ToolCall(
@@ -267,13 +289,14 @@ class Gateway:
                     .get("google", {})
                     .get("thought_signature"),
                 )
-                for call in message.get("tool_calls") or ()
+                for call in (message.get("tool_calls") or () if is_whole else ())
             ),
             model=body.get("model", model),
             input_tokens=used[0],
             output_tokens=used[1],
             cost_usd=float(cost) if cost is not None else estimate(*used),
         )
+        return _finished(reply, is_whole)
 
 
 class Gemini:
@@ -297,6 +320,7 @@ class Gemini:
 
         config = types.GenerateContentConfig(
             system_instruction=system,
+            max_output_tokens=Config.AI_MAX_OUTPUT_TOKENS,
             response_mime_type="application/json" if schema else None,
             response_json_schema=schema,
             tools=[
@@ -375,7 +399,7 @@ class Gemini:
                 else 0
             ),
         )
-        return Reply(
+        reply = Reply(
             text="".join(p.text for p in parts if p.text and not p.thought),
             calls=tuple(
                 ToolCall(
@@ -394,6 +418,8 @@ class Gemini:
             output_tokens=used[1],
             cost_usd=estimate(*used),
         )
+        reason = candidates[0].finish_reason if candidates else None
+        return _finished(reply, getattr(reason, "name", reason) != "MAX_TOKENS")
 
 
 _provider: Provider | None = None
@@ -419,6 +445,7 @@ async def generate(
     if not provider().is_ready:
         raise Unavailable(code="AI_UNAVAILABLE")
     began = time.monotonic()
+    wasted = 0.0
     names = [model or Config.AI_MODEL]
     if not model and Config.AI_FALLBACK_MODEL:
         names.append(Config.AI_FALLBACK_MODEL)
@@ -429,6 +456,7 @@ async def generate(
             )
         except ModelError as error:
             logger.error(f"Model {name} failed: {error}")
+            wasted += error.wasted.cost_usd if error.wasted else 0
             if not error.can_retry:
                 break
             if hear:
@@ -439,6 +467,7 @@ async def generate(
                 **reply.__dict__,
                 "milliseconds": round((time.monotonic() - began) * 1000),
                 "used_fallback": index > 0,
+                "wasted_usd": wasted,
             }
         )
-    raise Unavailable(code="AI_UNAVAILABLE")
+    raise NobodyAnswered(wasted)

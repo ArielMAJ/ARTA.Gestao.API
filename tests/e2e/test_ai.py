@@ -1,5 +1,10 @@
 import json
-from uuid import uuid4
+from uuid import UUID, uuid4
+
+from sqlalchemy import select
+
+from src.database.engine import tenant
+from src.database.models import AiCall
 
 JPEG = ("page.jpg", b"\xff\xd8\xff\xe0" + b"0" * 100, "image/jpeg")
 SERVICE = {
@@ -105,6 +110,51 @@ async def test_another_model_answers_when_the_first_is_down(world, office):
     world.answers += [503, 503]
     down = await capture(office.admin, office)
     assert down.json()["error"]["code"] == "AI_UNAVAILABLE"
+
+
+def never_ending(**message) -> dict:
+    """What a model that repeats itself had written when it was cut"""
+    message = {"content": '{"records": [' + "0, " * 50, **message}
+    return {
+        "model": "one",
+        "choices": [{"message": message, "finish_reason": "length"}],
+        "usage": {"prompt_tokens": 1000, "completion_tokens": 12000, "cost": 0.04},
+    }
+
+
+async def calls_of(office) -> list:
+    async with tenant(UUID(office.id)) as db:
+        rows = await db.scalars(select(AiCall).order_by(AiCall.created_at))
+        return [(row.ok, float(row.cost_usd)) for row in rows]
+
+
+async def test_an_answer_that_never_ends_is_cut_and_not_used(world, office):
+    world.turn_on("ai-capture")
+    world.answers.append(never_ending())
+    world.will_say({"records": [SERVICE]})
+    read = await capture(office.admin, office)
+    assert [draft["problems"] for draft in read.json()["drafts"]] == [[]]
+    assert {asked["max_tokens"] for asked in world.asked} == {12000}
+    [(ok, cost)] = await calls_of(office)
+    # What was thrown away was paid too
+    assert ok and cost > 0.04
+
+    world.answers += [never_ending(), never_ending()]
+    down = await capture(office.admin, office)
+    assert down.json()["error"]["code"] == "AI_UNAVAILABLE"
+    assert "wasted" not in down.text
+    assert (await calls_of(office))[1:] == [(False, 0.08)]
+
+
+async def test_a_tool_cut_in_the_middle_is_not_called(world, office):
+    world.turn_on("ai-assistant")
+    cut = {"name": "search_services", "arguments": '{"search": "aaaa'}
+    world.answers.append(
+        never_ending(content="", tool_calls=[{"id": "1", "function": cut}])
+    )
+    world.will_say("Nenhum.")
+    answer = (await ask(office.admin, office, "quantos serviços?")).json()
+    assert (answer["text"], answer["used"]) == ("Nenhum.", [])
 
 
 async def test_limit_of_the_company(world, office, client_of):
