@@ -1,5 +1,6 @@
 from src.database.models.accounts import (
     Company,
+    CompanyPlan,
     Invitation,
     Membership,
     Person,
@@ -35,6 +36,7 @@ __all__ = [
     "Chat",
     "ChatMessage",
     "Company",
+    "CompanyPlan",
     "Connection",
     "ConnectionToken",
     "Event",

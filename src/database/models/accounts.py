@@ -12,6 +12,7 @@ from sqlalchemy import (
     func,
     text,
 )
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from src.database.models.base import Base, WithDates, WithId
@@ -59,6 +60,26 @@ class Company(Base, WithId, WithDates):
     """Its admins can still bring it back"""
     ai_daily_limit: Mapped[int | None]
     """Empty for the one of everybody"""
+
+
+class CompanyPlan(Base):
+    """
+    The last answer of ARTA.Billing, so that the limits go on when it doesn't answer.
+    The events that are older than its days end by themselves (migration 0008).
+    """
+
+    __tablename__ = "company_plans"
+
+    company_id: Mapped[UUID] = mapped_column(
+        ForeignKey("companies.id", ondelete="CASCADE"), primary_key=True
+    )
+    plan: Mapped[str] = mapped_column(String(40))
+    limits: Mapped[dict] = mapped_column(JSONB)
+    history_days: Mapped[int | None]
+    before_days: Mapped[int | None]
+    """The ones of the plan before, which go on for 14 days when they become fewer"""
+    lowered_at: Mapped[datetime | None]
+    checked_at: Mapped[datetime]
 
 
 class Membership(Base):

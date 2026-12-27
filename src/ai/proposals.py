@@ -470,10 +470,25 @@ async def removal(member: Member, kind: str, which: str) -> Draft:
     return Draft("remove", fields)
 
 
+RECORDS = (Module.SERVICES, Module.EXPENSES)
+"""They have a list of their own, longer than the history of some plans"""
+
+
 async def deleted(member: Member) -> list[dict[str, Any]]:
     _require_admin(member)
     page = await history.events(member, action=Action.DELETED)
-    return [
+    own = [
+        {
+            "event": str(one.id),
+            "module": one.module,
+            "name": one.name,
+            "date": str(one.date),
+            "total": one.total,
+            "deleted_at": one.deleted_at.isoformat(),
+        }
+        for one in await business.deleted(member)
+    ]
+    return own + [
         {
             "event": str(one.id),
             "module": one.module,
@@ -484,12 +499,24 @@ async def deleted(member: Member) -> list[dict[str, Any]]:
             "deleted_at": one.created_at.isoformat(),
         }
         for one in page.items
-        if one.can_restore
+        if one.can_restore and one.module not in RECORDS
     ]
 
 
 async def return_of(member: Member, event_id: str) -> Draft:
     _require_admin(member)
+    for one in await business.deleted(member):
+        if str(one.id) == event_id:
+            return Draft(
+                "restore",
+                {
+                    "module": str(one.module),
+                    "id": event_id,
+                    "name": one.name,
+                    "date": str(one.date),
+                    "total": one.total,
+                },
+            )
     page = await history.events(member, action=Action.DELETED)
     for one in page.items:
         if str(one.id) == event_id and one.can_restore:

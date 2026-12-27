@@ -6,6 +6,7 @@ from pydantic import AfterValidator, BeforeValidator, EmailStr, Field
 
 from src.schemas.fields import Input, Output, text
 from src.schemas.limits import Limits
+from src.schemas.plans import Code
 from src.utils import cnpj
 from src.utils.enums import Role
 
@@ -153,6 +154,10 @@ class CompanyIn(Input):
     currency: Currency = "BRL"
     template: Literal["towing", "general"] = "towing"
     """What it begins with. Everything can be changed afterwards"""
+    first_form: text(60) = ""
+    """The one that stays when the plan allows fewer than the template has"""
+    invite_code: Code | None = None
+    """Of the company that invited this one"""
 
 
 class CompanyChange(Input):
