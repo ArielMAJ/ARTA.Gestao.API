@@ -77,6 +77,7 @@ class FakeBilling:
             free = plan("free", dict(FREE))
             packs = [{"id": "p20", "price": 2000, "credits": 2000}]
             offer = {"mode": "test", "currency": "brl", "packs": packs}
+            offer["bought_days"] = 180
             return httpx.Response(200, json={**offer, "plans": [free, self.plan]})
         if path.endswith(("/checkout", "/credits", "/portal")):
             return httpx.Response(200, json={"url": "https://pay.example/1"})
@@ -301,7 +302,9 @@ async def test_the_plan_of_the_company(billing, office):
         assert seen["uses"] == found["uses"]
         assert not (seen["price"] or seen["code"] or seen["invited"])
         assert seen["discount"] is None
-    assert [one["id"] for one in (await office.staff.get("/plans")).json()["plans"]]
+    offered = (await office.staff.get("/plans")).json()
+    assert [one["id"] for one in offered["plans"]]
+    assert offered["bought_days"] == 180
 
 
 async def test_only_admins_buy(billing, office, make_office):
