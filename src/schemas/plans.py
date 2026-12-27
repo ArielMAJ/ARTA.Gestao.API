@@ -71,6 +71,8 @@ class MyPlan(Output):
     trial_ends_at: datetime | None = None
     period_ends_at: datetime | None = None
     ends_at_period: bool = False
+    next_plan: str | None = None
+    """The one that begins when this period ends"""
     trial_days: int = 0
     discount: Discount | None = None
     code: str = ""
@@ -83,8 +85,13 @@ class Chosen(Input):
     months: Months
 
 
+Language = Literal["pt-BR", "en", "es"]
+"""Of the page where it is paid"""
+
+
 class CheckoutIn(Chosen):
     coupon: Code | None = None
+    language: Language = "pt-BR"
 
 
 class CouponIn(Chosen):
@@ -93,6 +100,7 @@ class CouponIn(Chosen):
 
 class PackIn(Input):
     pack: Plan
+    language: Language = "pt-BR"
 
 
 class GoTo(Output):

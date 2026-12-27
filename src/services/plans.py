@@ -293,6 +293,8 @@ async def checkout(member: Member, new: CheckoutIn) -> GoTo:
         **_buyer(member),
         "person": str(member.company_creator),
         "document": company.cnpj,
+        "done_url": f"{Config.APP_URL}/plan?paid=yes",
+        "back_url": f"{Config.APP_URL}/plans",
     }
     return GoTo(**await _billing("POST", f"/owners/{member.company_id}/checkout", body))
 
@@ -302,7 +304,7 @@ async def buy(member: Member, new: PackIn) -> GoTo:
         **new.model_dump(),
         **_buyer(member),
         "done_url": f"{Config.APP_URL}/usage?paid=yes",
-        "back_url": f"{Config.APP_URL}/usage",
+        "back_url": f"{Config.APP_URL}/credits",
     }
     return GoTo(**await _billing("POST", f"/owners/{member.company_id}/credits", body))
 
@@ -311,13 +313,11 @@ def _buyer(member: Member) -> dict[str, str]:
     return {
         "email": member.email,
         "name": member.company_name,
-        "done_url": f"{Config.APP_URL}/plans?paid=yes",
-        "back_url": f"{Config.APP_URL}/plans",
     }
 
 
 async def portal(member: Member) -> GoTo:
-    body = {"back_url": f"{Config.APP_URL}/plans"}
+    body = {"back_url": f"{Config.APP_URL}/plan"}
     return GoTo(**await _billing("POST", f"/owners/{member.company_id}/portal", body))
 
 
