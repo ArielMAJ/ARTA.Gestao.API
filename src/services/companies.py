@@ -21,7 +21,15 @@ from src.schemas.accounts import (
     TeamOut,
 )
 from src.schemas.history import Action, Module
-from src.services import features, forms, history, limits, notifications, sso
+from src.services import (
+    features,
+    forms,
+    history,
+    limits,
+    notifications,
+    plans,
+    sso,
+)
 from src.services.access import Member, User
 from src.utils.enums import Role
 from src.utils.rate_limits import consume
@@ -94,7 +102,9 @@ def _my_company(company: Company, role: str) -> MyCompany:
 
 async def create(user: User, new: CompanyIn) -> MyCompany:
     await consume("company", user.id)
-    values = new.model_dump(exclude={"template"})
+    values = new.model_dump(exclude={"template", "first_form", "invite_code"})
+    has_plans = await plans.is_on(user.email)
+    allowed = await plans.free_limit("forms") if has_plans else None
     company = Company(**values, id=uuid4(), created_by=user.id)
     try:
         async with system() as db:
@@ -103,7 +113,7 @@ async def create(user: User, new: CompanyIn) -> MyCompany:
             db.add(
                 Membership(company_id=company.id, person_id=user.id, role=Role.ADMIN)
             )
-            forms.add_template(db, company.id, new.template)
+            forms.add_template(db, company.id, new.template, new.first_form, allowed)
             history.write(
                 db,
                 company.id,
@@ -118,6 +128,8 @@ async def create(user: User, new: CompanyIn) -> MyCompany:
             "This CNPJ is already registered. Ask who takes care of it to invite you.",
             code="CNPJ_IN_USE",
         ) from None
+    if has_plans:
+        await plans.register(company, user.id, new.invite_code)
     return _my_company(company, Role.ADMIN)
 
 
@@ -268,6 +280,7 @@ async def invite(
         "invited_by": member.person_id,
         "expires_at": expires_at,
     }
+    allowed = await plans.limit(member, "people")
     async with system() as db:
         already = await db.scalar(
             select(Membership.role)
@@ -286,6 +299,7 @@ async def invite(
         )
         if before:
             require_above(member, Role(before))
+        await plans.make_room(db, member.company_id, "people", allowed, email=new.email)
         # Inviting again gives another link, and the one before stops working
         invitation = await db.scalar(
             insert(Invitation)
@@ -363,6 +377,12 @@ async def _accept(user: User, which) -> UUID:
                 "This invitation doesn't work with this account.",
                 code="INVALID_INVITATION",
                 status=404,
+            )
+        if not await db.get(Membership, (invitation.company_id, user.id)):
+            # The plan can be another one since the invitation
+            allowed = await plans.limit_of(invitation.company_id, user.email, "people")
+            await plans.make_room(
+                db, invitation.company_id, "people", allowed, with_invited=False
             )
         await db.execute(
             insert(Membership)

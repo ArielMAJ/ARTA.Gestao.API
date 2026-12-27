@@ -36,7 +36,7 @@ from src.database.models import (
 from src.exceptions.errors import NotFound
 from src.mcp_server.tools import READ, WRITE
 from src.schemas.history import Action, Module
-from src.services import history
+from src.services import history, plans
 from src.services.access import Member
 from src.utils.secrets import hash_of, new_secret
 
@@ -290,7 +290,9 @@ async def waiting_request(secret: str) -> dict[str, Any]:
 async def answer_request(member: Member, secret: str, can_write: bool) -> str:
     """Yes. Returns the address of the app that asked, with the code."""
     code, code_hash = new_secret()
+    allowed = await plans.limit(member, "connections")
     async with system() as db:
+        await plans.make_room(db, member.company_id, "connections", allowed)
         found = await _waiting(db, secret)
         params = AuthorizationParams(**found.params)
         scopes = [READ, WRITE] if can_write else [READ]
@@ -338,7 +340,9 @@ async def _waiting(db, secret: str) -> OAuthRequest:
 async def new_key(member: Member, name: str, can_write: bool) -> tuple[Connection, str]:
     """For apps that take a key and don't open a page to log in."""
     key, key_hash = new_secret("gestao_key_")
+    allowed = await plans.limit(member, "connections")
     async with system() as db:
+        await plans.make_room(db, member.company_id, "connections", allowed)
         connection = Connection(
             id=uuid4(),
             company_id=member.company_id,

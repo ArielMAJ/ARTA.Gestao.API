@@ -26,6 +26,8 @@ flowchart TD
     engine --> database[("PostgreSQL")]
     access --> sso["ARTA.SSO"]
     access --> flags["ARTA.Flags"]
+    services --> plans["services/plans<br/><i>what each plan allows</i>"]
+    plans -->|"plans and payments"| billing["ARTA.Billing"]
     ai -->|"pays before, and asks it back when it fails"| credits["ARTA.Credits"]
 ```
 
@@ -113,6 +115,36 @@ sequenceDiagram
 - What it wants to save is always a draft that waits for a yes, and `captures.settled` remembers what was done with each
   one, so that opening an old conversation doesn't offer it twice. The draft is kept as it was when that happened, with
   what the person corrected and the id of what was made. It is only to be seen again: nothing is saved from it.
+
+### The limits of a plan
+
+ARTA.Billing knows the plans, the prices and the payments, and has no idea of what a limit means. This API knows what each
+one counts (`services/plans.py`): people, service types, payers, services and expenses of the month, and integrations.
+
+```mermaid
+sequenceDiagram
+    participant A as API
+    participant D as PostgreSQL
+    participant B as ARTA.Billing
+    Note over A: someone adds a payer
+    A->>D: the plan of the company, if it isn't in memory (30 seconds)
+    opt Older than 5 minutes
+        A->>B: GET /owners/{company}
+        B-->>A: the plan and its limits
+        A->>D: keeps them
+    end
+    A->>D: one at a time for each company: counts, and adds only if there is room
+```
+
+- When ARTA.Billing doesn't answer, the last answer goes on. If there was none, nobody is stopped.
+- Only what is new is refused. With a smaller plan, what is there stays and can still be changed. The exception are the
+  integrations: with a plan that has none, the ones that exist stop until there is one again.
+- Everything of it is behind the flag `plans`.
+
+**The history ends by itself**, without any schedule. A trigger of the database takes up to 50 old events away, of any
+company, each time that one is written. It is a function that runs as the owner of the table, so the role of the
+companies still can't delete any. With fewer days than before, the ones of the last plan go on for 14 days, for who
+changes their mind. What was deleted doesn't depend on it: it is in its own table, and can come back for 30 days.
 
 ## 2. A wall between companies
 

@@ -37,11 +37,12 @@ make run
 |---|---|
 | Companies | Registered by CNPJ (its check digits, also of the ones with letters). Each one only sees its own data, and the database enforces it |
 | People | Administrator, full access, or only their own services and the ones that were shared with them |
-| History | Its admins see who did what, and bring back what was deleted |
+| History | Its admins see who did what, for as long as the plan says. What was deleted can come back for 30 days in every plan |
 | Forms | Each company makes its own: the fields, and the lines of the price. Towing and taxi is the suggestion to begin with |
 | Prices | What was agreed with each insurer or customer comes filled in, and can be changed in each service |
 | AI | Photos, audios and texts become drafts to confirm. An assistant answers with the data of the company |
 | MCP | Claude, Gemini and other assistants use the data of the company, with what the person allows |
+| Plans | Each company has a plan, which is paid through ARTA.Billing and says how much it can have of each thing |
 | Platform | Its admins turn features on and off, and choose the credits and the limits of the AI |
 
 ## Settings
@@ -55,7 +56,7 @@ They are in [.env.example](.env.example), with what each one does. Without `ARTA
 | `ai-capture` | Reading photos, audios and texts |
 | `ai-assistant` | The assistant in the app |
 | `mcp` | The connections of other assistants, also the ones that already exist |
-| `plans` | The plans, the bars of what was used, and choosing if the credits are used |
+| `plans` | The plans and their limits, the bars of what was used, and choosing if the credits are used |
 
 ## Releases
 
