@@ -37,7 +37,7 @@ def _database_url() -> URL:
 
 class Config:
     ENVIRONMENT = _text("ENVIRONMENT", "DEV")
-    VERSION = "0.24.0"
+    VERSION = "0.25.0"
 
     HOST = _text("APPLICATION_HOST", "127.0.0.1")
     PORT = int(_text("APPLICATION_PORT", "3000"))
@@ -113,6 +113,9 @@ class Config:
     # Dollars for each million tokens, for when the provider doesn't say the cost
     AI_INPUT_PRICE = float(_text("AI_INPUT_PRICE", "0.75"))
     AI_OUTPUT_PRICE = float(_text("AI_OUTPUT_PRICE", "3.75"))
+    # The most that a model writes in one answer, with what it thinks. Without it, one
+    # that repeats itself goes on until the time ends, and all of it is paid
+    AI_MAX_OUTPUT_TOKENS = int(_text("AI_MAX_OUTPUT_TOKENS", "12000"))
     AI_TIMEOUT_SECONDS = float(_text("AI_TIMEOUT_SECONDS", "75"))
     # Of each company, when there is no ARTA.Credits
     AI_DAILY_LIMIT = int(_text("AI_DAILY_LIMIT", "60"))

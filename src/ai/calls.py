@@ -16,9 +16,15 @@ async def generate(member: Member, task: str, *args, **options) -> models.Reply:
     began = time.monotonic()
     try:
         reply = await models.generate(*args, **options)
-    except ApiError:
-        spent = round((time.monotonic() - began) * 1000)
-        await _write(member, task, model=Config.AI_MODEL, ok=False, milliseconds=spent)
+    except ApiError as error:
+        await _write(
+            member,
+            task,
+            ok=False,
+            model=Config.AI_MODEL,
+            cost_usd=getattr(error, "wasted_usd", 0),
+            milliseconds=round((time.monotonic() - began) * 1000),
+        )
         raise
     await _write(
         member,
@@ -28,9 +34,10 @@ async def generate(member: Member, task: str, *args, **options) -> models.Reply:
         used_fallback=reply.used_fallback,
         input_tokens=reply.input_tokens,
         output_tokens=reply.output_tokens,
-        cost_usd=reply.cost_usd,
+        cost_usd=reply.cost_usd + reply.wasted_usd,
         milliseconds=reply.milliseconds,
     )
+    # The company only pays for the answer that it got
     credits.spend(float(reply.cost_usd))
     return reply
 

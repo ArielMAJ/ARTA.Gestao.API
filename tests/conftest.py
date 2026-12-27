@@ -55,7 +55,8 @@ def in_pieces(reply: dict) -> bytes:
                 {"tool_calls": [{"index": index, "function": {"arguments": part}}]}
             )
     pieces = [{"choices": [{"delta": delta}]} for delta in deltas]
-    pieces.append({"choices": [{"delta": {}, "finish_reason": "stop"}]})
+    reason = reply["choices"][0].get("finish_reason", "stop")
+    pieces.append({"choices": [{"delta": {}, "finish_reason": reason}]})
     pieces.append({"model": reply["model"], "choices": [], "usage": reply["usage"]})
     lines = [f"data: {json.dumps(piece)}\n\n" for piece in pieces]
     return "".join([*lines, "data: [DONE]\n\n"]).encode()
