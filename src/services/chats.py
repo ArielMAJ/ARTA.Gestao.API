@@ -4,6 +4,7 @@ the wall between companies holds here too, and nobody else in the company sees t
 """
 
 from collections import defaultdict
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
 
@@ -75,6 +76,8 @@ async def search(
             ChatOut(
                 id=chat.id,
                 title=chat.title,
+                about=chat.about,
+                about_name=chat.about_name,
                 updated_at=chat.updated_at,
                 is_writing=is_writing,
             )
@@ -99,6 +102,8 @@ async def read(member: Member, chat_id: UUID) -> WholeChat:
     return WholeChat(
         id=chat.id,
         title=chat.title,
+        about=chat.about,
+        about_name=chat.about_name,
         updated_at=chat.updated_at,
         is_writing=any(one.state == "writing" for one in messages),
         messages=messages,
@@ -142,9 +147,23 @@ async def _with_drafts(
     return answers
 
 
+@dataclass(frozen=True)
+class Begun:
+    is_new: bool
+    answer_id: UUID
+    remembered: list[MessageOut]
+    about: str
+    """Where the conversation began"""
+
+
 async def begin(
-    member: Member, chat_id: UUID, text: str, files: int
-) -> tuple[bool, UUID, list[MessageOut]]:
+    member: Member,
+    chat_id: UUID,
+    text: str,
+    files: int,
+    about: str = "",
+    about_name: str = "",
+) -> Begun:
     """
     Keeps what the person said, and the place of the answer. Says if the conversation is
     new, which message will be the answer, and what the model has to remember.
@@ -158,6 +177,8 @@ async def begin(
                 company_id=member.company_id,
                 person_id=member.person_id,
                 title=first_title(text),
+                about=about,
+                about_name=about_name,
             )
             .on_conflict_do_nothing()
             .returning(Chat.id)
@@ -206,7 +227,7 @@ async def begin(
             remembered.pop(0)
         await db.flush()
         told = await _with_drafts(db, remembered)
-    return bool(made) or not before, answer.id, told
+    return Begun(bool(made) or not before, answer.id, told, chat.about)
 
 
 async def hear(member: Member, answer_id: UUID, words: str) -> None:
@@ -263,6 +284,15 @@ async def remove(member: Member, chat_id: UUID) -> None:
         gone = await db.execute(delete(Chat).where(Chat.id == chat_id, *_mine(member)))
         if not gone.rowcount:
             raise NotFound()
+
+
+async def replace(member: Member, waited: list[tuple[UUID, int]]) -> None:
+    """The ones that another draft took the place of."""
+    async with tenant(member.company_id) as db:
+        for capture_id, position in waited:
+            kept = await db.get(Capture, capture_id, with_for_update=True)
+            if kept:
+                kept.settled = {**kept.settled, str(position): "left"}
 
 
 async def settle(member: Member, capture_id: UUID, done: SettledIn) -> None:

@@ -25,6 +25,10 @@ class Chat(Base, WithId, OfCompany):
 
     person_id: Mapped[int]
     title: Mapped[str] = mapped_column(String(80))
+    about: Mapped[str] = mapped_column(String(60), default="", server_default="")
+    """The page where it began, such as `expenses/{id}`. It never changes"""
+    about_name: Mapped[str] = mapped_column(String(120), default="", server_default="")
+    """What was open there, as the person saw it"""
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(server_default=func.now())
     """Of its last message, and not of a new name"""

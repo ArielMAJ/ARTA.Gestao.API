@@ -7,6 +7,7 @@ import asyncio
 import json
 from collections.abc import AsyncIterator
 from contextlib import suppress
+from dataclasses import dataclass
 from datetime import date
 from typing import Any
 from uuid import UUID
@@ -16,8 +17,11 @@ from starlette.requests import ClientDisconnect
 from starlette.responses import StreamingResponse
 from starlette.types import Receive, Scope, Send
 
-from src.ai import assistant, calls, capture, listen, prompts
+from src.ai import assistant, calls, capture, listen, prompts, refine
 from src.ai.models import File, Message
+from src.ai.office import Office
+from src.ai.pages import what_is_open
+from src.ai.refine import DraftIn
 from src.ai.writer import Writer
 from src.exceptions.errors import ApiError
 from src.schemas.chats import MessageOut
@@ -30,17 +34,34 @@ SILENT_FOR = 10
 """Seconds. What is quiet for too long is closed by what is in the way"""
 
 
-async def answer(
-    member: Member, chat_id: UUID, text: str, files: list[File], today: date
-) -> "Live":
-    is_new, message_id, remembered = await chats.begin(
-        member, chat_id, text, len(files)
+@dataclass(frozen=True)
+class Asked:
+    """What someone sent, and from where."""
+
+    text: str
+    files: list[File]
+    today: date
+    about: str = ""
+    """The page where they were, which only counts when the conversation begins"""
+    about_name: str = ""
+    draft: DraftIn | None = None
+    """What is being filled in by hand there"""
+
+
+async def answer(member: Member, chat_id: UUID, asked: Asked) -> "Live":
+    if asked.about and not asked.about.startswith("new/"):
+        # Nobody begins one about what they can't see
+        await what_is_open(member, asked.about)
+    begun = await chats.begin(
+        member,
+        chat_id,
+        asked.text,
+        len(asked.files),
+        asked.about,
+        asked.about_name,
     )
     writer = Writer()
-    turns = recall(remembered)
-    work = asyncio.create_task(
-        _work(member, chat_id, message_id, turns, files, today, writer, is_new)
-    )
+    work = asyncio.create_task(_work(member, chat_id, begun, asked, writer))
     return Live(writer, work)
 
 
@@ -76,26 +97,47 @@ async def _events(writer: Writer) -> AsyncIterator[str]:
         yield f"data: {json.dumps(event, ensure_ascii=False)}\n\n"
 
 
+async def _prepare(
+    member: Member,
+    office: Office,
+    begun: chats.Begun,
+    turns: list[assistant.Turn],
+    asked: Asked,
+    writer: Writer,
+) -> listen.Answered:
+    files, today = asked.files, asked.today
+    if asked.draft and begun.about.startswith("new/"):
+        draft = asked.draft
+        found, heard = await refine.prepare(
+            member, draft, asked.text, files, office, today
+        )
+        if found:
+            return listen.Answered(drafts=found, heard=heard)
+    return await listen.answer(member, office, turns, files, today, writer, begun.about)
+
+
 async def _work(
     member: Member,
     chat_id: UUID,
-    message_id: UUID,
-    turns: list[assistant.Turn],
-    files: list[File],
-    today: date,
+    begun: chats.Begun,
+    sent: Asked,
     writer: Writer,
-    is_new: bool,
 ) -> None:
+    message_id, is_new = begun.answer_id, begun.is_new
+    waiting = _waiting(begun.remembered)
+    turns = recall(begun.remembered, waiting)
     saving = asyncio.create_task(_keep_saving(member, message_id, writer))
     try:
-        action = await credits.action_of(files, alone="question")
+        action = await credits.action_of(sent.files, alone="question")
         async with credits.paid(member, action):
             office = await capture.office_of(member)
-            said = await listen.answer(member, office, turns, files, today, writer)
+            said = await _prepare(member, office, begun, turns, sent, writer)
             text, drafts = said.text, said.drafts
             kept = await capture.keep(member, "assistant", drafts) if drafts else None
+            replaced = _replaced(waiting, drafts)
+            await chats.replace(member, replaced)
             await _stop(saving)
-            asked = "\n".join(filter(None, (turns[-1].text, said.heard)))
+            asked = "\n".join(filter(None, (sent.text, said.heard)))
             if said.heard:
                 await chats.hear(member, message_id, asked)
             await chats.write(
@@ -110,10 +152,18 @@ async def _work(
             # Nothing when the conversation was deleted meanwhile
             if ready:
                 message = ready.model_dump(mode="json")
-                writer.tell("done", message=message, said=asked)
+                writer.tell(
+                    "done",
+                    message=message,
+                    said=asked,
+                    replaced=[
+                        {"capture_id": str(one), "position": position}
+                        for one, position in replaced
+                    ],
+                )
             if ready and is_new:
-                about = text or _in_words(message["drafts"], {})
-                await _name(member, chat_id, turns[-1].text, asked, about, writer)
+                about = text or _in_words(ready, [])
+                await _name(member, chat_id, sent.text, asked, about, writer)
     except Exception as error:
         await _stop(saving)
         is_known = isinstance(error, ApiError)
@@ -129,7 +179,45 @@ async def _work(
         writer.close()
 
 
-def recall(messages: list[MessageOut]) -> list[assistant.Turn]:
+Place = tuple[UUID, int]
+"""A draft, by its answer and its position there"""
+
+
+def _waiting(messages: list[MessageOut]) -> dict[Place, dict[str, Any]]:
+    """The drafts without a yes or a no. Their order is their number."""
+    return {
+        (one.capture_id, at): draft
+        for one in messages
+        if one.capture_id
+        for at, draft in enumerate(one.drafts)
+        if at not in one.settled and draft["kind"] not in ("reply", "found")
+    }
+
+
+def _replaced(
+    waiting: dict[Place, dict[str, Any]], drafts: list[capture.Draft]
+) -> list[Place]:
+    numbers = {one.replaces for one in drafts if one.replaces}
+    return [
+        place
+        for number, (place, old) in enumerate(waiting.items(), 1)
+        if number in numbers or any(_is_same(old, new) for new in drafts)
+    ]
+
+
+def _is_same(old: dict[str, Any], new: capture.Draft) -> bool:
+    """A change of the same thing says all of it again."""
+    known = old["fields"].get("id")
+    return (
+        bool(known)
+        and old["kind"] == new.kind
+        and str(known) == str(new.fields.get("id"))
+    )
+
+
+def recall(
+    messages: list[MessageOut], waiting: dict[Place, dict[str, Any]]
+) -> list[assistant.Turn]:
     """For the model. The files aren't kept, but what was prepared from them is, so that
     it can be corrected in words. The last message is the one that is asked now."""
     turns = []
@@ -138,7 +226,7 @@ def recall(messages: list[MessageOut]) -> list[assistant.Turn]:
         if one.role == "user" and one.files and index < len(messages) - 1:
             text = f"{text}\n({one.files} arquivo enviado)".strip()
         if one.drafts:
-            text = f"{text}\n\n{_in_words(one.drafts, one.settled)}".strip()
+            text = f"{text}\n\n{_in_words(one, list(waiting))}".strip()
         turns.append(assistant.Turn(role=one.role, text=text))
     return turns
 
@@ -146,12 +234,17 @@ def recall(messages: list[MessageOut]) -> list[assistant.Turn]:
 _DONE = {"saved": "salvo pela pessoa", "left": "descartado pela pessoa"}
 
 
-def _in_words(drafts: list[dict[str, Any]], settled: dict[int, str]) -> str:
-    lines = [
-        f"- {one['kind']}, {_DONE.get(settled.get(at, ''), 'espera a confirmação')}: "
-        f"{json.dumps(one['fields'], ensure_ascii=False)}"
-        for at, one in enumerate(drafts)
-    ]
+def _in_words(answer: MessageOut, waiting: list[Place]) -> str:
+    lines = []
+    for at, one in enumerate(answer.drafts):
+        place = (answer.capture_id, at)
+        how = (
+            f"número {waiting.index(place) + 1}, espera a confirmação"
+            if place in waiting
+            else _DONE.get(answer.settled.get(at, ""), "mostrado")
+        )
+        fields = json.dumps(one["fields"], ensure_ascii=False)
+        lines.append(f"- {one['kind']}, {how}: {fields}")
     return "\n".join(["Rascunhos desta resposta:", *lines])[: assistant.MAX_ANSWER]
 
 

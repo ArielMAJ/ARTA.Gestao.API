@@ -11,6 +11,8 @@ from src.schemas.fields import Input, Output, clean_text, text
 class ChatOut(Output):
     id: UUID
     title: str
+    about: str = ""
+    about_name: str = ""
     updated_at: datetime
     is_writing: bool = False
 
