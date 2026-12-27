@@ -281,7 +281,7 @@ def _clean(value: Any) -> str:
 
 
 def _part(id: UUID) -> str:
-    """Of an address. Only letters and numbers, so that nothing in it leads elsewhere."""
+    """Of an address. Only letters and numbers, so nothing in it leads elsewhere."""
     part = id.hex
     if not part.isalnum():
         raise NotFound()
