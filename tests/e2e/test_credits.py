@@ -1,5 +1,6 @@
 import json
 import time
+from uuid import uuid4
 
 import httpx
 import pytest
@@ -313,6 +314,19 @@ async def test_what_the_company_used_in_a_month(office, credits, make_office):
     other = await make_office()
     refused = await other.admin.get(path, params={"month": "2026-12"})
     assert refused.status_code == 404
+
+
+async def test_a_conversation_says_which_limit_ended(world, office, credits):
+    world.turn_on("ai-assistant")
+    until = "2026-12-27T20:00:00+00:00"
+    detail = {"code": "NO_CREDITS", "limit": "session", "resets_at": until}
+    credits.refuse["charge"] = (402, {"detail": detail})
+    answer = await office.admin.post(
+        f"{office.url}/chats/{uuid4()}/messages", data={"text": "oi"}
+    )
+    failed = json.loads(answer.text.strip().split("data: ")[-1])
+    assert (failed["type"], failed["code"]) == ("failed", "NO_CREDITS")
+    assert (failed["limit"], failed["resets_at"]) == ("session", until)
 
 
 async def test_calls_by_mcp_are_paid_in_blocks(world, make_office, credits, client_of):
