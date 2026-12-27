@@ -20,7 +20,7 @@ from src.schemas.accounts import CompanyChange, InvitationIn
 from src.schemas.business import ExpenseIn, PartnerIn, ServiceIn
 from src.schemas.forms import Category, FormIn, Line, LineKind, SettingsIn, read_value
 from src.schemas.history import Action, Module
-from src.services import business, companies, forms, history
+from src.services import business, companies, forms, history, support
 from src.services.access import Member
 from src.utils.enums import Role, Source
 
@@ -129,6 +129,15 @@ async def expense(member: Member, expense_id: UUID, given: dict[str, Any]) -> Dr
         changes=await business.preview_expense(member, expense_id, new),
         name=" · ".join(filter(None, [now.supplier, now.description])),
     )
+
+
+# Asking the team for help
+
+
+async def ticket(member: Member, title: str, description: str) -> Draft:
+    # Said now, and not after the person agreed with it
+    await support.require_new(member)
+    return Draft("ticket", {"title": title.strip(), "text": description.strip()})
 
 
 # How the company works
@@ -593,13 +602,15 @@ def _uuid(text: str) -> UUID:
 async def apply(member: Member, draft: Draft, source: Source) -> str:
     """Returns the id of what was saved. The same functions of the app save it."""
     with history.said_by(source):
-        return str(await _apply(member, draft) or "")
+        return str(await _apply(member, draft, source) or "")
 
 
-async def _apply(member: Member, draft: Draft) -> object:
+async def _apply(member: Member, draft: Draft, source: Source) -> object:
     fields = dict(draft.fields)
     own = fields.pop("id", None)
     match draft.kind:
+        case "ticket":
+            return (await support.open_ticket(member, **fields, source=source)).id
         case "service":
             new = ServiceIn(**fields)
             return (await business.change_service(member, UUID(own), new)).id

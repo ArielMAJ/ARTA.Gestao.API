@@ -25,6 +25,7 @@ HEADERS = {
 }
 MAX_JSON = 256 * 1024
 UPLOADS = ("/captures", "/assistant", "/messages")
+SUPPORT = "/support/tickets/"
 
 
 class Protection:
@@ -41,7 +42,8 @@ class Protection:
         began, status = time.monotonic(), 500
         size, has_answered = 0, False
         path = request.url.path
-        allowed = MAX_BYTES + MAX_JSON if path.endswith(UPLOADS) else MAX_JSON
+        has_files = path.endswith(UPLOADS) or SUPPORT in path
+        allowed = MAX_BYTES + MAX_JSON if has_files else MAX_JSON
 
         async def count(maximum: int = allowed) -> Message:
             """Counts what arrives, as the size that a request says can be a lie."""

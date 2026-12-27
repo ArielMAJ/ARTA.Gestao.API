@@ -42,6 +42,7 @@ make run
 | Prices | What was agreed with each insurer or customer comes filled in, and can be changed in each service |
 | AI | Photos, audios and texts become drafts to confirm. An assistant answers with the data of the company |
 | MCP | Claude, Gemini and other assistants use the data of the company, with what the person allows |
+| Support | People open tickets by hand or by the assistant, and follow them. ARTA.Support takes them to Jira |
 | Plans | Each company has a plan, which is paid through ARTA.Billing and says how much it can have of each thing |
 | Platform | Its admins turn features on and off, and choose the credits and the limits of the AI |
 

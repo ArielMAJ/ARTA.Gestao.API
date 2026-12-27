@@ -100,6 +100,11 @@ async def free_limit(name: str) -> int | None:
     return free.limits.get(name) if free else None
 
 
+async def known_plan(member: Member) -> CompanyPlan | None:
+    """The one of the last answer. None when there are no plans to respect."""
+    return await _kept(member.company_id, member.email)
+
+
 async def history_days(member: Member) -> int | None:
     kept = await _kept(member.company_id, member.email)
     if not kept or kept.history_days is None:
