@@ -41,6 +41,7 @@ class FakeCredits:
         self.asked: list[tuple[str, str, dict]] = []
         self.refuse: dict[str, tuple[int, dict] | Exception] = {}
         """By the end of the address"""
+        self.people: list[dict] = []
 
     @property
     def steps(self):
@@ -63,6 +64,8 @@ class FakeCredits:
                 return httpx.Response(problem[0], json=problem[1])
         if path == "/rules":
             return httpx.Response(200, json={**RULES, **body, "used_today": 7})
+        if path.endswith("/people"):
+            return httpx.Response(200, json=self.people)
         if path == "/owners/search":
             found = [{**HAS, "id": one["id"]} for one in body["owners"]]
             return httpx.Response(200, json=found)
@@ -77,10 +80,11 @@ class FakeCredits:
             line = {"action": "photo", "created_at": "2026-12-25T12:00:00"}
             used = {"id": 2, "amount": -1, "allowance": 1, "reason": "use"}
             return httpx.Response(200, json=[{**line, **used}])
-        if path.endswith(("/refund", "/cost", "/gifts")) or (
+        if path.endswith(("/refund", "/cost", "/gifts", "/spending")) or (
             path.endswith("/rules") and request.method == "PUT"
         ):
             return httpx.Response(204)
+        self.looked_by = request.url.params.get("by")
         return httpx.Response(200, json={**HAS, "id": "x"})
 
 
@@ -107,7 +111,8 @@ async def test_a_photo_is_paid_before_and_its_cost_is_written(world, office, cre
     assert credits.steps == ["charge", "cost"]
     _, _, charge = credits.asked[0]
     owner = {"id": office.id, "person": str(office.people["admin"]["id"])}
-    assert charge == {"owner": owner, "action": "photo"}
+    by = str(office.people["staff"]["id"])
+    assert charge == {"owner": owner, "action": "photo", "by": by}
     assert credits.asked[1][2]["cost_usd"] > 0
 
 
@@ -147,11 +152,13 @@ async def test_no_model_is_asked_without_credits(
     world, office, credits, status, theirs, ours
 ):
     detail = {"code": theirs, "resets_at": "2026-12-26T03:00:00+00:00"}
+    detail["limit"] = "session"
     credits.refuse["charge"] = (status, {"detail": detail})
     refused = await capture(office.admin, office)
     assert refused.status_code == status
     error = refused.json()["error"]
     assert (error["code"], error["resets_at"]) == (ours, detail["resets_at"])
+    assert error["limit"] == "session"
     assert credits.steps == ["charge"] and not world.asked
 
 
@@ -340,3 +347,82 @@ async def test_a_company_has_a_number_of_calls_in_a_day(
     key = await key_of(office.admin, office)
     found = [await call(nobody, key, "list_partners") for _ in range(11)]
     assert [one["isError"] for one in found] == [False] * 10 + [True]
+
+
+async def test_the_week_and_the_session_of_who_is_looking(
+    office, credits, monkeypatch, make_office
+):
+    plan = {
+        "allowance_period": "week",
+        "session": {"allowance": 5, "left": 1, "resets_at": None},
+        "grants": [
+            {
+                "reference": "payment-1",
+                "kind": "bonus",
+                "amount": 9,
+                "left": 4,
+                "expires_at": "2027-01-26T03:00:00Z",
+            }
+        ],
+        "spending": {"enabled": False, "monthly_limit": 50, "used_this_month": 3},
+    }
+    for key, value in plan.items():
+        monkeypatch.setitem(HAS, key, value)
+    seen = (await office.staff.get(f"{office.url}/credits")).json()
+    assert credits.looked_by == str(office.people["staff"]["id"])
+    assert (seen["allowance_period"], seen["session"]["left"]) == ("week", 1)
+    assert seen["spending"] == plan["spending"]
+    assert seen["grants"][0]["left"] == 4
+    # What the payments call it stays between the services
+    assert "reference" not in seen["grants"][0]
+
+
+async def test_who_used_the_week(office, credits):
+    staff = office.people["staff"]
+    credits.people = [
+        {"person": str(staff["id"]), "used": 7},
+        {"person": "999999999", "used": 2},
+    ]
+    path = f"{office.url}/credits/people"
+    assert (await office.admin.get(path)).json() == [
+        {"name": staff["name"], "used": 7},
+        {"name": "", "used": 2},
+    ]
+    assert (await office.staff.get(path)).status_code == 403
+
+
+async def test_the_company_chooses_if_it_uses_credits(
+    world, office, credits, make_office, client_of
+):
+    path = f"{office.url}/credits/spending"
+    new = {"enabled": True, "monthly_limit": 50}
+    off = await office.admin.put(path, json=new)
+    assert off.json()["error"]["code"] == "FEATURE_OFF"
+    world.turn_on("plans")
+    for client in (office.staff, office.manager):
+        assert (await client.put(path, json=new)).status_code == 403
+    root = client_of(world.add(id=1))
+    assert (await root.put(path, json=new)).status_code == 403
+    other = await make_office()
+    assert (await other.admin.put(path, json=new)).status_code == 404
+    for wrong in ({}, {"enabled": True, "monthly_limit": -1}, {**new, "more": 1}):
+        assert (await office.admin.put(path, json=wrong)).status_code == 422
+    assert not credits.asked
+    assert (await office.admin.put(path, json=new)).status_code == 200
+    by = str(office.people["admin"]["id"])
+    sent = {**new, "changed_by": by}
+    assert ("PUT", f"/owners/{office.id}/spending", sent) in credits.asked
+
+
+async def test_who_does_not_know_the_session_does_not_turn_it_off(
+    world, office, credits, client_of
+):
+    root = client_of(world.add(id=1))
+    company = f"/admin/companies/{office.id}/credits"
+    for path, body in (("/admin/credits", RULES), (company, {"allowance": 5})):
+        await root.put(path, json=body)
+        sent = [one[2] for one in credits.asked if one[0] == "PUT"]
+        assert "session_allowance" not in sent[-1]
+        await root.put(path, json={**body, "session_allowance": 3})
+        sent = [one[2] for one in credits.asked if one[0] == "PUT"]
+        assert sent[-1]["session_allowance"] == 3

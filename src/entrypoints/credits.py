@@ -5,7 +5,7 @@ from fastapi import APIRouter, Depends, Query
 
 from src.database.engine import system
 from src.database.models import Company
-from src.exceptions.errors import NotFound
+from src.exceptions.errors import Forbidden, NotFound
 from src.schemas.credits import (
     AdminCreditsOut,
     CreditLine,
@@ -14,10 +14,18 @@ from src.schemas.credits import (
     CreditsOut,
     GiftIn,
     OwnRules,
+    PersonShare,
+    SpendingIn,
     UsageOut,
 )
-from src.services import credits
-from src.services.access import Admin, CompanyAdmin, CurrentMember, count_change
+from src.services import credits, features
+from src.services.access import (
+    Admin,
+    CompanyAdmin,
+    CurrentMember,
+    Role,
+    count_change,
+)
 from src.utils.pages import Offset
 
 router = APIRouter(tags=["Credits"])
@@ -27,7 +35,27 @@ changes = [Depends(count_change)]
 @router.get("/companies/{company_id}/credits")
 async def get_credits(member: CurrentMember) -> CreditsOut:
     """What the company can still spend with the AI."""
-    return await credits.of_company(member.company_id, member.company_creator)
+    return await credits.of_company(
+        member.company_id, member.company_creator, member.person_id
+    )
+
+
+@router.get("/companies/{company_id}/credits/people")
+async def get_people(member: CompanyAdmin) -> list[PersonShare]:
+    """Who used what the company has for this week, the most first."""
+    return await credits.people(member.company_id)
+
+
+@router.put("/companies/{company_id}/credits/spending", dependencies=changes)
+async def change_spending(member: CompanyAdmin, new: SpendingIn) -> CreditsOut:
+    """If credits are used when the allowance ends, and how many in a month."""
+    if member.role is not Role.ADMIN:
+        raise Forbidden()
+    await features.require(member.email, features.PLANS)
+    await credits.change_spending(member, new)
+    return await credits.of_company(
+        member.company_id, member.company_creator, member.person_id
+    )
 
 
 @router.get("/companies/{company_id}/credits/usage")
