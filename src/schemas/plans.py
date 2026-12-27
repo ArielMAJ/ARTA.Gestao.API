@@ -43,6 +43,8 @@ class PlansOut(Output):
     plans: list[PlanOut]
     packs: list[Pack]
     most_referral_percent: int | None = None
+    bought_days: int | None = None
+    """How long the credits of a pack last"""
 
 
 class Discount(Output):
