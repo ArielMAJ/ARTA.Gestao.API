@@ -150,7 +150,8 @@ async def test_each_limit_stops_the_next_one(billing, office):
     # What is there is still changed, and one that is deleted leaves room for another
     path = f"{url}/services/{service['id']}"
     assert (await admin.put(path, json=office.body())).status_code == 200
-    assert (await admin.delete(path)).status_code == 204
+    gone = await admin.delete(path)
+    assert gone.status_code == 204
     assert (await admin.post(f"{url}/expenses", json=fuel)).status_code == 201
     assert refused(await admin.post(f"{path}/restore"), "records", 2)
 
@@ -459,7 +460,8 @@ async def test_deleted_items_have_their_page(office):
         f"services/{other['id']}",
         f"expenses/{spent['id']}",
     ):
-        assert (await office.admin.delete(f"{office.url}/{path}")).status_code == 204
+        gone = await office.admin.delete(f"{office.url}/{path}")
+        assert gone.status_code == 204
     path = f"{office.url}/deleted"
     found = (await office.admin.get(path)).json()
     assert [one["id"] for one in found] == [spent["id"], other["id"], mine["id"]]
