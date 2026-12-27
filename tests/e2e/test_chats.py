@@ -222,6 +222,56 @@ async def test_drafts_come_back_with_what_was_done(world, office):
     assert kept["messages"][1]["settled"] == {"0": "saved", "1": "left"}
 
 
+async def test_the_conversation_keeps_how_each_draft_ended(world, office):
+    chat = str(uuid4())
+    world.will_say("", calls=[("create_service", SERVICE), ("create_service", SERVICE)])
+    world.will_say("Pronto para revisão.")
+    world.will_say("Título")
+    events = await say(office.admin, office, chat, "anota dois")
+    message = next(e for e in events if e["type"] == "done")["message"]
+    path = f"{office.url}/captures/{message['capture_id']}/settled"
+    fields = {**message["drafts"][0]["fields"], "notes": "Corrigido"}
+    saved = await office.admin.post(f"{office.url}/services", json=fields)
+    final = {"kind": "service", "fields": fields, "saved_id": saved.json()["id"]}
+    done = {"position": 0, "how": "saved", "draft": final}
+    assert (await office.admin.put(path, json=done)).status_code == 204
+
+    answer = (await read(office.admin, office, chat))["messages"][1]
+    assert answer["settled"] == {"0": "saved"}
+    kept, other = answer["drafts"]
+    assert kept["kind"] == "service"
+    assert kept["fields"]["notes"] == "Corrigido"
+    assert kept["saved_id"] == saved.json()["id"]
+    assert (kept["unsure"], kept["problems"]) == ([], [])
+    assert other == message["drafts"][1]
+
+
+@pytest.mark.parametrize(
+    "draft",
+    [
+        '{"kind": "service", "fields": {"notes": "' + "a" * 31_000 + '"}}',
+        '{"kind": "service", "fields": {"notes": NaN}}',
+        '{"kind": "service", "fields": {"notes": "\\u0000"}}',
+        '{"kind": "found", "fields": {}}',
+        '{"kind": "service", "fields": {}, "capture_id": 1}',
+        '{"kind": "service", "fields": {}, "saved_id": "../x"}',
+    ],
+)
+async def test_what_a_draft_was_is_checked(world, office, draft):
+    world.will_say("", calls=[("create_service", SERVICE)])
+    world.will_say("Pronto.")
+    world.will_say("Título")
+    events = await say(office.admin, office, str(uuid4()), "anota")
+    message = next(e for e in events if e["type"] == "done")["message"]
+    assert len(message["drafts"]) == 1
+    answer = await office.admin.put(
+        f"{office.url}/captures/{message['capture_id']}/settled",
+        content=f'{{"position": 0, "how": "saved", "draft": {draft}}}',
+        headers={"Content-Type": "application/json"},
+    )
+    assert 400 <= answer.status_code < 500
+
+
 async def test_goes_on_without_anyone_looking():
     writer, ended = Writer(), []
 

@@ -142,7 +142,7 @@ async def talk(
     dependencies=changes,
 )
 async def settle(member: CurrentMember, capture_id: UUID, done: SettledIn) -> None:
-    await chats.settle(member, capture_id, done.position, done.how)
+    await chats.settle(member, capture_id, done)
 
 
 # Conversations with the assistant
