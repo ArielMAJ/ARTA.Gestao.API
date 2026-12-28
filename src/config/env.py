@@ -37,7 +37,7 @@ def _database_url() -> URL:
 
 class Config:
     ENVIRONMENT = _text("ENVIRONMENT", "DEV")
-    VERSION = "0.26.2"
+    VERSION = "0.27.0"
 
     HOST = _text("APPLICATION_HOST", "127.0.0.1")
     PORT = int(_text("APPLICATION_PORT", "3000"))
@@ -96,6 +96,11 @@ class Config:
     BILLING_URL = _text("ARTA_BILLING_URL").rstrip("/")
     BILLING_API_KEY = _text("ARTA_BILLING_API_KEY")
     BILLING_BYPASS_SECRET = _text("ARTA_BILLING_BYPASS_SECRET")
+    # The tickets of support (ARTA.Support). Without it nobody can ask for help here.
+    # `SUPPORT_URL` is something else: where people can support the project
+    SUPPORT_API_URL = _text("ARTA_SUPPORT_URL").rstrip("/")
+    SUPPORT_API_KEY = _text("ARTA_SUPPORT_API_KEY")
+    SUPPORT_BYPASS_SECRET = _text("ARTA_SUPPORT_BYPASS_SECRET")
     # Who people write to for more credits, and where they can support the project
     OWNER_CONTACT = _text("OWNER_CONTACT")
     OWNER_EMAIL = _text("OWNER_EMAIL")

@@ -28,6 +28,8 @@ flowchart TD
     access --> flags["ARTA.Flags"]
     services --> plans["services/plans<br/><i>what each plan allows</i>"]
     plans -->|"plans and payments"| billing["ARTA.Billing"]
+    services --> support["services/support<br/><i>who can ask for help, and what goes with it</i>"]
+    support -->|"tickets"| tickets["ARTA.Support"]
     ai -->|"pays before, and asks it back when it fails"| credits["ARTA.Credits"]
 ```
 
@@ -115,6 +117,30 @@ sequenceDiagram
 - What it wants to save is always a draft that waits for a yes, and `captures.settled` remembers what was done with each
   one, so that opening an old conversation doesn't offer it twice. The draft is kept as it was when that happened, with
   what the person corrected and the id of what was made. It is only to be seen again: nothing is saved from it.
+
+### Asking for help
+
+ARTA.Support keeps the tickets and takes them to Jira. This API says who can open one (`support_days` of the plan), gives it
+a name, and sends what helps to find the problem: who it is, the plan, the page, the device, the address and the place that
+the proxy says, and the last requests and errors of the app. The app keeps those only in the memory of the page, and the
+form says that they are sent. Behind the flag `support`.
+
+```mermaid
+sequenceDiagram
+    participant W as App
+    participant A as API
+    participant S as ARTA.Support
+    W->>A: a complaint, in a conversation
+    A->>S: its photo or audio, which waits
+    A-->>W: a draft of a ticket
+    Note over W: The person corrects it, and agrees
+    W->>A: PUT /support/tickets/{id}, with what the app knows about the problem
+    A->>A: the plan has support?
+    A->>S: the ticket, with the files that waited
+    W->>A: GET /support, when the app opens
+    A->>S: the tickets of this person
+    S-->>W: one was solved
+```
 
 ### The limits of a plan
 

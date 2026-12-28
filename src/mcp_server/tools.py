@@ -33,7 +33,7 @@ from src.schemas.business import (
     PriceOut,
     ServiceIn,
 )
-from src.services import business, companies, credits, features, plans
+from src.services import business, companies, credits, features, plans, support
 from src.services.access import Member, member_of
 from src.utils.enums import Role, ServiceStatus, Source
 
@@ -67,6 +67,8 @@ CHANGES = ToolAnnotations(
     open_world_hint=False,
 )
 
+SUPPORT = {"open_ticket", "list_tickets"}
+"""Only while the support is on"""
 _MANAGERS = {"save_partner", "list_team", "invite_person", "remove_person"}
 _ADMINS = {
     "save_service_type",
@@ -585,6 +587,41 @@ def add_changes(mcp: MCPServer) -> None:
         async with _member(WRITE) as (member, source):
             draft = await proposals.glossary(member, text, replaces)
             return await _settle(member, source, draft, confirmed)
+
+    @mcp.tool(title="Abrir chamado de suporte", annotations=ADDS)
+    async def open_ticket(
+        title: Annotated[
+            str,
+            Field(min_length=3, max_length=120, description="The problem, in short"),
+        ],
+        description: Annotated[
+            str,
+            Field(
+                min_length=3,
+                max_length=5000,
+                description="What they were doing, what happened and what they expected",
+            ),
+        ],
+        confirmed: Confirmed = False,
+    ) -> Changed:
+        """Asks the team of the system for help, when the person complains about it, says
+        that a part of it doesn't work, or wants to talk to someone. Not for questions
+        about their own services and expenses. Write it in the language of the person."""
+        async with _member(WRITE) as (member, source):
+            draft = await proposals.ticket(member, title, description)
+            return await _settle(member, source, draft, confirmed)
+
+    @mcp.tool(title="Consultar chamados de suporte", annotations=LOOKS)
+    async def list_tickets() -> list[dict[str, Any]]:
+        """The tickets that this person opened, newest first, with their status (open,
+        working or solved) and the last answer of the team."""
+        async with _member() as (member, _):
+            found = (await support.of_person(member)).tickets
+            return [
+                one.model_dump(mode="json", exclude={"has_news", "is_closed"})
+                | {"link": _link("support", one.id)}
+                for one in found
+            ]
 
     @mcp.tool(title="Alterar dados da empresa", annotations=CHANGES)
     async def change_company(

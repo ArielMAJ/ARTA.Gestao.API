@@ -133,6 +133,7 @@ async def _work(
             office = await capture.office_of(member)
             said = await _prepare(member, office, begun, turns, sent, writer)
             text, drafts = said.text, said.drafts
+            await assistant.with_files(member, drafts, sent.files)
             kept = await capture.keep(member, "assistant", drafts) if drafts else None
             replaced = _replaced(waiting, drafts)
             await chats.replace(member, replaced)

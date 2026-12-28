@@ -9,7 +9,7 @@ from datetime import date
 from uuid import UUID
 
 from src.ai import calls, capture, prompts
-from src.ai.assistant import Turn, work
+from src.ai.assistant import Turn, with_files, work
 from src.ai.models import File, Reply
 from src.ai.office import Draft, Office, Read
 from src.ai.pages import GONE, is_about_one, what_is_open
@@ -42,6 +42,7 @@ async def listen(
             raise ApiError(
                 "There is no service or expense here.", code="NOTHING_FOUND", status=422
             )
+        await with_files(member, drafts, files)
         kind = files[0].mime.split("/")[0] if files else "text"
         return await capture.keep(member, kind, drafts, found.heard, capture_id)
 
@@ -66,6 +67,7 @@ async def adjust(
         drafts = _with_reply(drafts, reply, 1)
         if not drafts:
             raise ApiError(code="NOTHING_FOUND", status=422)
+        await with_files(member, drafts, files)
         kind = files[0].mime.split("/")[0] if files else "text"
         return await capture.keep(member, kind, drafts, "", capture_id)
 

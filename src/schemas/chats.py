@@ -79,6 +79,7 @@ class SettledDraft(Input):
         "uninvite",
         "role",
         "leave",
+        "ticket",
     ]
     """The AI can have changed it to another one"""
     fields: Annotated[dict[str, Any], Field(max_length=60)]
