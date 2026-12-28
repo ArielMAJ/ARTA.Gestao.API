@@ -1,11 +1,12 @@
 """What takes care of the platform sees. It counts, and never opens what a company
 wrote."""
 
+import re
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from uuid import UUID
 
-from sqlalchemy import Float, case, func, select
+from sqlalchemy import Float, case, false, func, select
 
 from src.database.engine import system
 from src.database.models import (
@@ -26,7 +27,6 @@ from src.schemas.accounts import (
     WholeCompany,
 )
 from src.services import credits
-from src.utils import cnpj
 from src.utils.enums import Role
 
 DAYS = 30
@@ -52,12 +52,18 @@ def _query():
     )
 
 
+def _tax_id_has(search: str):
+    """However each one was written: with its marks, or only the letters and numbers."""
+    plain = re.sub(r"[^a-z0-9]", "", search.lower())
+    kept = func.regexp_replace(func.lower(Company.tax_id), "[^a-z0-9]", "", "g")
+    return kept.contains(plain, autoescape=True) if plain else false()
+
+
 async def companies(search: str, offset: int) -> list[AdminCompany]:
     query = _query().order_by(Company.created_at.desc(), Company.id)
     if search:
         query = query.where(
-            Company.name.icontains(search, autoescape=True)
-            | Company.cnpj.contains(cnpj.clean(search) or search, autoescape=True)
+            Company.name.icontains(search, autoescape=True) | _tax_id_has(search)
         )
     async with system() as db:
         rows = list(await db.execute(query.limit(50).offset(offset)))
@@ -135,7 +141,9 @@ def _company(
 ) -> AdminCompany:
     return AdminCompany(
         id=company.id,
-        cnpj=company.cnpj,
+        kind=company.kind,
+        tax_id=company.tax_id,
+        cnpj=company.tax_id,
         name=company.name,
         currency=company.currency,
         people=people,

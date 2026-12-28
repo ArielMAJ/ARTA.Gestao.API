@@ -6,6 +6,7 @@ The last answer is kept in the database: if ARTA.Billing doesn't answer, the lim
 on as they were, and who is working isn't stopped by it.
 """
 
+import re
 import time
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -280,9 +281,15 @@ async def _describe(member: Member, found: MyPlan) -> MyPlan:
     return found
 
 
+def _document(company: Company) -> str | None:
+    """The same however it was written. Only to know who already had a trial."""
+    plain = re.sub(r"[^A-Z0-9]", "", company.tax_id.upper())
+    return plain if 5 <= len(plain) <= 20 else None
+
+
 async def register(company: Company, person_id: int, code: str | None) -> None:
     """Who it is, and who invited it. Without an answer the company exists anyway."""
-    body = {"person": str(person_id), "document": company.cnpj, "code": code}
+    body = {"person": str(person_id), "document": _document(company), "code": code}
     try:
         found = MyPlan(**await _billing("PUT", f"/owners/{company.id}", body))
         await _keep(company.id, found)
@@ -297,7 +304,7 @@ async def checkout(member: Member, new: CheckoutIn) -> GoTo:
         **new.model_dump(),
         **_buyer(member),
         "person": str(member.company_creator),
-        "document": company.cnpj,
+        "document": _document(company),
         "done_url": f"{Config.APP_URL}/plan?paid=yes",
         "back_url": f"{Config.APP_URL}/plans",
         # For the email that says what was agreed, when it begins with a trial

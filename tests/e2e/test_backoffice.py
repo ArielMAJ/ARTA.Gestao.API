@@ -1,6 +1,7 @@
 """What ARTA.Backoffice.API asks, with its own key."""
 
 import hashlib
+from uuid import uuid4
 
 import pytest
 from sqlalchemy import select
@@ -44,9 +45,13 @@ async def test_the_key_opens_what_is_of_the_platform(backoffice, office):
 
 
 async def test_a_company_is_found_by_its_document(backoffice, office):
-    cnpj = (await backoffice.get(f"/admin/companies/{office.id}")).json()["cnpj"]
-    written = f"{cnpj[:2]}.{cnpj[2:5]}.{cnpj[5:8]}/{cnpj[8:12]}-{cnpj[12:]}"
-    for search in (cnpj, written):
+    number = f"{uuid4().int % 10**12:012d}"
+    tax_id = f"B-{number[:5]}.{number[5:]}"
+    details = {"name": "Guincho Teste", "tax_id": tax_id}
+    assert (await office.admin.put(office.url, json=details)).status_code == 200
+    whole = (await backoffice.get(f"/admin/companies/{office.id}")).json()
+    assert (whole["kind"], whole["tax_id"]) == ("company", tax_id)
+    for search in (tax_id, f"b{number}", number):
         found = await backoffice.get("/admin/companies", params={"search": search})
         assert [one["id"] for one in found.json()] == [office.id]
     # Only punctuation isn't a document that every company has

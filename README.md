@@ -35,7 +35,7 @@ make run
 
 | | |
 |---|---|
-| Companies | Registered by CNPJ (its check digits, also of the ones with letters). Each one only sees its own data, and the database enforces it |
+| Companies | For a company or for personal use, with an optional tax ID of any country, which only its administrators see. Each one only sees its own data, and the database enforces it |
 | People | Administrator, full access, or only their own services and the ones that were shared with them |
 | History | Its admins see who did what, for as long as the plan says. What was deleted can come back for 30 days in every plan |
 | Forms | Each company makes its own: the fields, and the lines of the price. Towing and taxi is the suggestion to begin with |

@@ -6,11 +6,9 @@ from sqlalchemy import (
     CheckConstraint,
     ForeignKey,
     Identity,
-    Index,
     String,
     UniqueConstraint,
     func,
-    text,
 )
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
@@ -35,17 +33,13 @@ class Person(Base):
 
 class Company(Base, WithId, WithDates):
     __tablename__ = "companies"
-    __table_args__ = (
-        # One that was deleted doesn't stop who has this CNPJ from beginning again
-        Index(
-            "ix_companies_cnpj_in_use",
-            "cnpj",
-            unique=True,
-            postgresql_where=text("deleted_at IS NULL"),
-        ),
-    )
 
-    cnpj: Mapped[str] = mapped_column(String(14))
+    kind: Mapped[str] = mapped_column(
+        String(10), default="company", server_default="company"
+    )
+    """personal or company"""
+    tax_id: Mapped[str] = mapped_column(String(40), default="", server_default="")
+    """Of any country, only to identify it. More than one can have the same"""
     name: Mapped[str] = mapped_column(String(120))
     phone: Mapped[str] = mapped_column(String(30), default="")
     city: Mapped[str] = mapped_column(String(80), default="")

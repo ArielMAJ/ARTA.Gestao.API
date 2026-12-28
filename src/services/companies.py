@@ -1,9 +1,9 @@
 from datetime import UTC, datetime, timedelta
+from unicodedata import normalize
 from uuid import UUID, uuid4
 
 from sqlalchemy import delete, func, select
 from sqlalchemy.dialects.postgresql import insert
-from sqlalchemy.exc import IntegrityError
 
 from src.database.engine import system
 from src.database.models import Company, Invitation, Membership, Person
@@ -90,7 +90,8 @@ async def about(user: User) -> Me:
 def _my_company(company: Company, role: str) -> MyCompany:
     return MyCompany(
         id=company.id,
-        cnpj=company.cnpj,
+        kind=company.kind,
+        tax_id=company.tax_id if role in (Role.ADMIN, Role.PLATFORM) else "",
         name=company.name,
         phone=company.phone,
         city=company.city,
@@ -107,28 +108,20 @@ async def create(user: User, new: CompanyIn) -> MyCompany:
     has_plans = await plans.is_on(user.email)
     allowed = await plans.free_limit("forms") if has_plans else None
     company = Company(**values, id=uuid4(), created_by=user.id)
-    try:
-        async with system() as db:
-            db.add(company)
-            await db.flush()
-            db.add(
-                Membership(company_id=company.id, person_id=user.id, role=Role.ADMIN)
-            )
-            forms.add_template(db, company.id, new.template, new.first_form, allowed)
-            history.write(
-                db,
-                company.id,
-                user.id,
-                Module.SETTINGS,
-                Action.CREATED,
-                company.id,
-                company.name,
-            )
-    except IntegrityError:
-        raise Conflict(
-            "This CNPJ is already registered. Ask who takes care of it to invite you.",
-            code="CNPJ_IN_USE",
-        ) from None
+    async with system() as db:
+        db.add(company)
+        await db.flush()
+        db.add(Membership(company_id=company.id, person_id=user.id, role=Role.ADMIN))
+        forms.add_template(db, company.id, new.template, new.first_form, allowed)
+        history.write(
+            db,
+            company.id,
+            user.id,
+            Module.SETTINGS,
+            Action.CREATED,
+            company.id,
+            company.name,
+        )
     if has_plans:
         await plans.register(company, user.id, new.invite_code)
     return _my_company(company, Role.ADMIN)
@@ -141,6 +134,10 @@ async def change(member: Member, new: CompanyChange) -> MyCompany:
         before = {name: getattr(company, name) for name in values}
         for field, value in values.items():
             setattr(company, field, value)
+        for said in (before, values):
+            # It can be of a person, and more people read the history
+            if said.get("tax_id"):
+                said["tax_id"] = _covered(said["tax_id"])
         if changed := history.changes(before, values):
             history.record(
                 db,
@@ -154,12 +151,26 @@ async def change(member: Member, new: CompanyChange) -> MyCompany:
     return _my_company(company, member.role)
 
 
-async def remove(member: Member, cnpj: str) -> None:
+def _covered(tax_id: str) -> str:
+    """Only its end can be read."""
+    return f"•••{tax_id[-2:]}"
+
+
+def _require_name(company: Company, written: str) -> None:
+    """Capitals and spaces don't matter: it is to be sure of which one it is."""
+    if _plain(company.name) != _plain(written):
+        raise ApiError("This is another name.", code="OTHER_NAME")
+
+
+def _plain(name: str) -> str:
+    return " ".join(normalize("NFKC", name).casefold().split())
+
+
+async def remove(member: Member, name: str) -> None:
     """It stops opening for everyone, and its admins can still bring it back."""
     async with system() as db:
         company = await db.get_one(Company, member.company_id)
-        if company.cnpj != cnpj:
-            raise ApiError("This is another CNPJ.", code="OTHER_CNPJ")
+        _require_name(company, name)
         company.deleted_at = datetime.now(UTC)
         history.record(
             db,
@@ -181,33 +192,26 @@ async def _deleted_of(db, user: User, company_id: UUID) -> Company:
 
 
 async def restore(user: User, company_id: UUID) -> MyCompany:
-    try:
-        async with system() as db:
-            company = await _deleted_of(db, user, company_id)
-            company.deleted_at = None
-            await db.flush()
-            history.write(
-                db,
-                company.id,
-                user.id,
-                Module.SETTINGS,
-                Action.RESTORED,
-                company.id,
-                company.name,
-            )
-            return _my_company(company, Role.ADMIN)
-    except IntegrityError:
-        raise Conflict(
-            "Another company is registered with this CNPJ.", code="CNPJ_IN_USE"
-        ) from None
+    async with system() as db:
+        company = await _deleted_of(db, user, company_id)
+        company.deleted_at = None
+        history.write(
+            db,
+            company.id,
+            user.id,
+            Module.SETTINGS,
+            Action.RESTORED,
+            company.id,
+            company.name,
+        )
+        return _my_company(company, Role.ADMIN)
 
 
-async def erase(user: User, company_id: UUID, cnpj: str) -> None:
+async def erase(user: User, company_id: UUID, name: str) -> None:
     """With everything that is of it, for good. The database deletes the rest."""
     async with system() as db:
         company = await _deleted_of(db, user, company_id)
-        if company.cnpj != cnpj:
-            raise ApiError("This is another CNPJ.", code="OTHER_CNPJ")
+        _require_name(company, name)
         await db.delete(company)
 
 
