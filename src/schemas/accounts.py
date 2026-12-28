@@ -6,7 +6,7 @@ from pydantic import AfterValidator, BeforeValidator, EmailStr, Field
 
 from src.schemas.fields import Input, Output, text
 from src.schemas.limits import Limits
-from src.schemas.plans import Code
+from src.schemas.plans import Code, FromBrowser
 from src.schemas.visits import Visit
 from src.utils.currencies import CURRENCIES
 from src.utils.enums import Role
@@ -146,7 +146,7 @@ Kind = Literal["personal", "company"]
 """Only changes the words and the plan that is suggested"""
 
 
-class CompanyIn(Input):
+class CompanyIn(FromBrowser):
     kind: Kind = "company"
     tax_id: text(40) = ""
     """Of any country, as it was written. It can be the same of another one"""

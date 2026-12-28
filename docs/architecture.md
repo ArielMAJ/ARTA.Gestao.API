@@ -200,6 +200,8 @@ sequenceDiagram
 ```
 
 - When ARTA.Billing doesn't answer, the last answer goes on. If there was none, nobody is stopped.
+- The country of the connection, which only Vercel can write, goes in each request: ARTA.Billing answers in reais in Brazil and in dollars elsewhere.
+- To give one trial to each person, it also gets the tax ID, the email, what the app keeps in the browser, and a code of the device and its network, without the address. ARTA.Billing only keeps hashes of them.
 - Only what is new is refused. With a smaller plan, what is there stays and can still be changed. The exception are the
   integrations: with a plan that has none, the ones that exist stop until there is one again.
 - Everything of it is behind the flag `plans`.
