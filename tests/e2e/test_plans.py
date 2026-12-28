@@ -67,6 +67,7 @@ class FakeBilling:
         path = request.url.path
         body = json.loads(request.content) if request.content else {}
         self.asked.append((request.method, path, body))
+        self.query = dict(request.url.params)
         if self.is_down:
             raise httpx.ConnectError("down")
         if self.refuse and request.method == "POST":
@@ -348,6 +349,7 @@ async def test_only_admins_buy(billing, office, make_office):
         (403, "COUPON_REFUSED", 422, "COUPON_REFUSED"),
         (402, "PAYMENT_REFUSED", 402, "PAYMENT_REFUSED"),
         (409, "ALREADY_HAS_PLAN", 409, "ALREADY_HAS_PLAN"),
+        (409, "TRIAL_USED", 409, "TRIAL_USED"),
         (401, "SECRET_REASON", 503, "PLANS_UNAVAILABLE"),
         (500, "UNEXPECTED", 503, "PLANS_UNAVAILABLE"),
     ],
@@ -485,3 +487,62 @@ async def test_deleted_items_have_their_page(office):
     assert [one["id"] for one in left] == [spent["id"]]
     late = await office.admin.post(f"{office.url}/services/{mine['id']}/restore")
     assert late.status_code == 404
+
+
+ABROAD = {"x-real-ip": "81.2.69.160", "x-vercel-ip-country": "PT"}
+FROM = {"browser": "b" * 32, "screen": "390x844x3|Europe/Lisbon|pt-PT"}
+
+
+async def test_the_place_of_the_person_goes_to_billing(billing, office, monkeypatch):
+    # Without a proxy anyone could say where they are
+    await office.admin.get("/plans", headers=ABROAD)
+    assert "country" not in billing.query
+    monkeypatch.setattr(Config, "CLIENT_ADDRESS_HEADER", "x-real-ip")
+    await office.admin.get("/plans", headers=ABROAD)
+    assert billing.query == {"country": "PT"}
+    await office.admin.get(f"{office.url}/plans", headers=ABROAD)
+    assert billing.query == {"country": "PT", "owner": office.id}
+    await office.admin.get(f"{office.url}/plan", headers=ABROAD)
+    assert billing.query == {"country": "PT"}
+    wrong = {**ABROAD, "x-vercel-ip-country": "../"}
+    await office.admin.get("/plans", headers=wrong)
+    assert "country" not in billing.query
+
+
+async def test_only_its_company_sees_its_plans(billing, office, make_office):
+    stranger = (await make_office()).admin
+    assert (await stranger.get(f"{office.url}/plans")).status_code == 404
+
+
+async def test_what_recognizes_who_already_had_a_trial(billing, office, monkeypatch):
+    monkeypatch.setattr(Config, "CLIENT_ADDRESS_HEADER", "x-real-ip")
+    path = f"{office.url}/plan/checkout"
+
+    async def looks(address: str, **changes) -> str:
+        body = {"plan": "team", "months": 1, **FROM, **changes}
+        head = {**ABROAD, "x-real-ip": address}
+        done = await office.admin.post(path, json=body, headers=head)
+        assert done.status_code == 200, done.text
+        sent = billing.asked[-1][2]
+        assert (sent["browser"], sent["country"]) == (FROM["browser"], "PT")
+        assert "screen" not in sent and address not in json.dumps(sent)
+        return sent["looks"]
+
+    first = await looks("81.2.69.160")
+    # The end of the address changes by itself, and the rest is another place
+    assert await looks("81.2.69.7") == first
+    assert await looks("81.2.70.160") != first
+    assert await looks("81.2.69.160", screen="1440x900x2|x|en") != first
+    assert await looks("2804:14c:1::1") == await looks("2804:14c:1:9::2")
+    assert await looks("81.2.69.160", screen="") is None
+
+
+async def test_a_new_company_says_who_makes_it(billing, world, client_of):
+    who = world.add("Dora")
+    dora = client_of(who)
+    made = await dora.post("/companies", json={"name": "Nova", **FROM})
+    assert made.status_code == 201, made.text
+    [body] = [one[2] for one in billing.asked if one[0] == "PUT"]
+    assert (body["email"], body["browser"]) == (who["email"], FROM["browser"])
+    wrong = {"name": "Nova", "browser": "a b"}
+    assert (await dora.post("/companies", json=wrong)).status_code == 422
