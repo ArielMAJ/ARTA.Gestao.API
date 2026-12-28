@@ -307,6 +307,8 @@ async def _support(method: str, path: str, **more: Any) -> Any:
     match response.status_code:
         case 404:
             raise NotFound()
+        case 409:
+            raise ApiError("This ticket ended.", code="SUPPORT_CLOSED", status=409)
         case 429:
             raise ApiError("Too many for one day.", code="SUPPORT_LIMIT", status=429)
         case 413 | 415 as status:
