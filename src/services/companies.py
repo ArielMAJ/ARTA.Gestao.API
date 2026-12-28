@@ -4,11 +4,19 @@ from uuid import UUID, uuid4
 
 from sqlalchemy import delete, func, select
 from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.database.engine import system
 from src.database.models import Company, Invitation, Membership, Person
-from src.exceptions.errors import ApiError, Conflict, Forbidden, NotFound
+from src.exceptions.errors import (
+    ApiError,
+    Conflict,
+    Forbidden,
+    NotFound,
+    Unavailable,
+)
 from src.schemas.accounts import (
+    KINDS,
     CompanyChange,
     CompanyIn,
     InvitationIn,
@@ -24,6 +32,7 @@ from src.schemas.history import Action, Module
 from src.services import (
     features,
     forms,
+    free_companies,
     history,
     limits,
     notifications,
@@ -40,6 +49,8 @@ INVITATION_DAYS = 7
 
 async def about(user: User) -> Me:
     companies, invitations, deleted = [], [], []
+    free_kinds: list[str] = []
+    open_ones: list[tuple[Company, Role]] = []
     if not user.must_confirm_email:
         async with system() as db:
             mine = await db.execute(
@@ -48,9 +59,10 @@ async def about(user: User) -> Me:
                 .where(Membership.person_id == user.id)
                 .order_by(Company.name)
             )
+            free_kinds = await _free_kinds(db, user)
             for role, company in mine:
                 if not company.deleted_at:
-                    companies.append(_my_company(company, role))
+                    open_ones.append((company, role))
                 elif role == Role.ADMIN:
                     deleted.append(_my_company(company, role))
             # Without emails nobody proved to have this address, so an invitation only
@@ -72,6 +84,8 @@ async def about(user: User) -> Me:
                     )
                     for one, company, who in waiting
                 ]
+    for company, role in open_ones:
+        companies.append(await _with_state(company, role, user.email))
     return Me(
         id=user.id,
         name=user.name,
@@ -81,9 +95,16 @@ async def about(user: User) -> Me:
         companies=companies,
         invitations=invitations,
         deleted_companies=deleted,
+        free_kinds=free_kinds,
         limits=await limits.current(),
         visit=user.visit,
     )
+
+
+async def _free_kinds(db: AsyncSession, user: User) -> list[str]:
+    if not await plans.is_on(user.email):
+        return list(KINDS)
+    return await free_companies.left(db, user.id)
 
 
 def _my_company(company: Company, role: str) -> MyCompany:
@@ -104,12 +125,24 @@ def _my_company(company: Company, role: str) -> MyCompany:
 async def create(user: User, new: CompanyIn) -> MyCompany:
     await consume("company", user.id)
     values = new.model_dump(
-        exclude={"template", "first_form", "invite_code", "browser", "screen"}
+        exclude={
+            "template",
+            "first_form",
+            "invite_code",
+            "browser",
+            "screen",
+            "with_plan",
+        }
     )
     has_plans = await plans.is_on(user.email)
-    allowed = await plans.free_limit("forms") if has_plans else None
+    allowed = None
     company = Company(**values, id=uuid4(), created_by=user.id)
     async with system() as db:
+        if has_plans:
+            await free_companies.wait_turn(db, user.id)
+            is_free = await free_companies.is_left(db, user.id, new.kind)
+            company.needs_plan = not is_free
+            allowed = await plans.first_forms(company.needs_plan, new.with_plan)
         db.add(company)
         await db.flush()
         db.add(Membership(company_id=company.id, person_id=user.id, role=Role.ADMIN))
@@ -125,7 +158,13 @@ async def create(user: User, new: CompanyIn) -> MyCompany:
         )
     if has_plans:
         await plans.register(company, user, new)
-    return _my_company(company, Role.ADMIN)
+    return await _with_state(company, Role.ADMIN, user.email)
+
+
+async def _with_state(company: Company, role: Role, email: str) -> MyCompany:
+    one = _my_company(company, role)
+    one.plan_state = await plans.state_of(company.id, company.needs_plan, email)
+    return one
 
 
 async def change(member: Member, new: CompanyChange) -> MyCompany:
@@ -133,6 +172,8 @@ async def change(member: Member, new: CompanyChange) -> MyCompany:
         company = await db.get_one(Company, member.company_id)
         values = new.model_dump(exclude_none=True)
         before = {name: getattr(company, name) for name in values}
+        if values.get("kind", company.kind) != company.kind:
+            await _change_kind(db, member, company, values["kind"])
         for field, value in values.items():
             setattr(company, field, value)
         for said in (before, values):
@@ -149,7 +190,22 @@ async def change(member: Member, new: CompanyChange) -> MyCompany:
                 company.name,
                 changes=changed,
             )
-    return _my_company(company, member.role)
+    return await _with_state(company, member.role, member.email)
+
+
+async def _change_kind(
+    db: AsyncSession, member: Member, company: Company, kind: str
+) -> None:
+    """The same as creating one of this kind. Who already pays for it can always."""
+    if company.needs_plan or not await plans.is_on(member.email):
+        return
+    await free_companies.wait_turn(db, company.created_by)
+    if await free_companies.is_left(db, company.created_by, kind, besides=company.id):
+        return
+    now = await plans.known_plan(member)
+    if not (now and now.is_paid):
+        raise ApiError("This change needs a plan.", code="KIND_NEEDS_PLAN", status=409)
+    company.needs_plan = True
 
 
 def _covered(tax_id: str) -> str:
@@ -205,7 +261,7 @@ async def restore(user: User, company_id: UUID) -> MyCompany:
             company.id,
             company.name,
         )
-        return _my_company(company, Role.ADMIN)
+    return await _with_state(company, Role.ADMIN, user.email)
 
 
 async def erase(user: User, company_id: UUID, name: str) -> None:
@@ -213,7 +269,29 @@ async def erase(user: User, company_id: UUID, name: str) -> None:
     async with system() as db:
         company = await _deleted_of(db, user, company_id)
         _require_name(company, name)
+        await free_companies.remember_erased(db, company)
         await db.delete(company)
+
+
+async def discard(member: Member) -> None:
+    """It never opened, so there is nothing to bring back."""
+    state = await plans.state_of(member.company_id, member.needs_plan, member.email)
+    if state != "unpaid":
+        raise Conflict("This one already began.", code="ALREADY_HAS_PLAN")
+
+    async def close(at: datetime | None) -> None:
+        async with system() as db:
+            (await db.get_one(Company, member.company_id)).deleted_at = at
+
+    # Closed first, so that no other page to pay can be opened meanwhile
+    await close(datetime.now(UTC))
+    try:
+        await plans.close_checkout(member.company_id)
+    except (ApiError, Unavailable):
+        await close(None)
+        raise
+    async with system() as db:
+        await db.delete(await db.get_one(Company, member.company_id))
 
 
 async def current(member: Member) -> CompanyChange:

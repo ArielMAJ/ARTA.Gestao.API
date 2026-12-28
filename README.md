@@ -43,7 +43,7 @@ make run
 | AI | Photos, audios and texts become drafts to confirm. An assistant answers with the data of the company |
 | MCP | Claude, Gemini and other assistants use the data of the company, with what the person allows |
 | Support | People open tickets by hand or by the assistant, and follow them. ARTA.Support takes them to Jira |
-| Plans | Each company has a plan, which is paid through ARTA.Billing and says how much it can have of each thing |
+| Plans | Each company has a plan, which is paid through ARTA.Billing and says how much it can have of each thing. Each person has one space and one company for free, and the next ones begin with a plan |
 | Platform | ARTA.Backoffice takes care of the companies and of the limits of the AI, with a key of its own |
 
 ## Settings

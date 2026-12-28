@@ -205,6 +205,11 @@ sequenceDiagram
 - To give one trial to each person, it also gets the tax ID, the email, what the app keeps in the browser, and a code of the device and its network, without the address. ARTA.Billing only keeps hashes of them.
 - Only what is new is refused. With a smaller plan, what is there stays and can still be changed. The exception are the
   integrations: with a plan that has none, the ones that exist stop until there is one again.
+- Each person has one space of their own and one company for free (`services/free_companies.py`). For the company, being
+  in one by an invitation also counts. What was deleted counts too, and so does changing one kind into the other.
+- The next ones (`needs_plan`) begin with a plan, without a trial. Without one, they are only to look: every change is
+  refused before the route runs, besides the few in `WITHOUT_PLAN` (`services/access.py`). One that was never paid can be
+  discarded, after ARTA.Billing closes its page of payment.
 - Everything of it is behind the flag `plans`.
 
 **The history ends by itself**, without any schedule. A trigger of the database takes up to 50 old events away, of any

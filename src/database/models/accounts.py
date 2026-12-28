@@ -29,6 +29,10 @@ class Person(Base):
     seen_at: Mapped[datetime] = mapped_column(server_default=func.now())
     login: Mapped[str | None] = mapped_column(String(64))
     """The hash of the last login, to know when there is a new one"""
+    erased_kinds: Mapped[list[str]] = mapped_column(
+        JSONB, default=list, server_default="[]"
+    )
+    """Of the free companies that this person created, and that don't exist any more"""
 
 
 class Company(Base, WithId, WithDates):
@@ -54,6 +58,8 @@ class Company(Base, WithId, WithDates):
     """Its admins can still bring it back"""
     ai_daily_limit: Mapped[int | None]
     """Empty for the one of everybody"""
+    needs_plan: Mapped[bool] = mapped_column(default=False, server_default="false")
+    """It isn't the free one of who created it. Without a plan it is only to look"""
 
 
 class CompanyPlan(Base):
@@ -74,6 +80,10 @@ class CompanyPlan(Base):
     """The ones of the plan before, which go on for 14 days when they become fewer"""
     lowered_at: Mapped[datetime | None]
     checked_at: Mapped[datetime]
+    is_paid: Mapped[bool] = mapped_column(default=False, server_default="false")
+    """Also in a trial, or with a payment that is late"""
+    began_at: Mapped[datetime | None]
+    """The first time that it had a plan that is paid"""
 
 
 class Membership(Base):

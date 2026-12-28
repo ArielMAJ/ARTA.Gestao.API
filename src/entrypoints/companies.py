@@ -56,6 +56,12 @@ async def delete_company(member: CompanyAdmin, confirmation: CompanyDeletion) ->
     await companies.remove(member, confirmation.name)
 
 
+@router.post("/companies/{company_id}/discard", status_code=204, dependencies=changes)
+async def discard_company(member: CompanyAdmin) -> None:
+    """One that was waiting for a plan, and never had it."""
+    await companies.discard(member)
+
+
 @router.post("/companies/{company_id}/restore", dependencies=changes)
 async def restore_company(user: CurrentUser, company_id: UUID) -> MyCompany:
     return await companies.restore(user, company_id)

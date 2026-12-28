@@ -140,6 +140,7 @@ async def _member(scope: str = READ) -> AsyncIterator[tuple[Member, Source]]:
             raise ToolError("This connection can only read. Connect again to write.")
         member = await member_of(UUID(token.claims["company"]), int(token.subject))
         await features.require(member.email, features.MCP)
+        await plans.require_open(member)
         await plans.require_connections(member)
         await credits.pay_call(member)
         yield member, Source.MCP
@@ -148,7 +149,7 @@ async def _member(scope: str = READ) -> AsyncIterator[tuple[Member, Source]]:
         detail = f" {fields}" if fields else ""
         if error.code == "NO_CREDITS":
             detail = f" The person can see the balance in {Config.APP_URL}/usage"
-        if error.code == "PLAN_LIMIT":
+        if error.code in ("PLAN_LIMIT", "PLAN_ENDED", "COMPANY_NEEDS_PLAN"):
             detail = f" The person can see the plans in {Config.APP_URL}/plans"
         raise ToolError(f"{error.message} ({error.code}){detail}") from None
     except ValidationError as error:
