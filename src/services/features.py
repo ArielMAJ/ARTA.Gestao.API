@@ -29,7 +29,6 @@ FEATURES: dict[str, str | None] = {
     SUPPORT: None,
 }
 
-REMEMBER_FOR = 15
 MAX_REMEMBERED = 1000
 _VISITOR = ""
 _answers: dict[str, tuple[float, frozenset[str]]] = {}
@@ -61,7 +60,7 @@ async def active(email: str = _VISITOR) -> frozenset[str]:
         logger.error(f"ARTA.Flags failed: {type(error).__name__}")
     if len(_answers) >= MAX_REMEMBERED:
         _answers.clear()
-    _answers[email] = (time.monotonic() + REMEMBER_FOR, known)
+    _answers[email] = (time.monotonic() + Config.FLAGS_REMEMBER_SECONDS, known)
     return known
 
 
