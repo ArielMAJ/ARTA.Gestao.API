@@ -190,8 +190,14 @@ async def test_access_is_only_decided_in_the_app(office, nobody):
         assert answer["saved"] is False
         assert answer["link"].startswith("http://localhost:5173/capture?open=")
         kept = answer["link"].split("open=")[1]
-        path = f"{office.url}/captures/{kept}"
+        path = f"{office.url}/drafts/{kept}"
         assert len((await office.admin.get(path)).json()["drafts"]) == 1
+        assert (await office.admin.get(path)).json()["settled"] == {}
+        ended = {"position": 0, "how": "left"}
+        assert (
+            await office.admin.put(f"{path}/settled", json=ended)
+        ).status_code == 204
+        assert (await office.admin.get(path)).json()["settled"] == {"0": "left"}
         assert (await office.manager.get(path)).status_code == 404
     team = (await office.admin.get(f"{office.url}/team")).json()
     assert len(team["people"]) == 3
