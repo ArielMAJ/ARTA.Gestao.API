@@ -3,6 +3,7 @@
 import hashlib
 import time
 from dataclasses import dataclass
+from secrets import compare_digest
 from typing import Annotated
 from uuid import UUID
 
@@ -15,9 +16,10 @@ from src.config.env import Config
 from src.database.engine import system
 from src.database.models import Company, Event, Membership, Person, PlatformVisit
 from src.exceptions.errors import ApiError, Forbidden, NotFound, NotLoggedIn
-from src.services import features, sso
+from src.schemas.visits import Visit
+from src.services import features, sso, visits
 from src.utils.enums import Role
-from src.utils.rate_limits import consume
+from src.utils.rate_limits import address_of, consume
 
 SUPPORTED = ("en", "pt-BR", "es")
 
@@ -43,6 +45,7 @@ class User:
     is_admin: bool
     must_confirm_email: bool
     """Until then nothing opens, while the emails are on"""
+    visit: Visit | None = None
 
 
 @dataclass(frozen=True)
@@ -70,12 +73,19 @@ class Member:
             raise Forbidden()
 
 
-async def current_user(language: Language, authorization: Authorization = "") -> User:
+async def current_user(
+    request: Request, language: Language, authorization: Authorization = ""
+) -> User:
     if not authorization.startswith("Bearer "):
         raise NotLoggedIn()
     account = await sso.who_is(authorization, language)
-    await consume("account", account.id)
-    await _remember(account, authorization)
+    visits.is_visit.set(bool(account.visit))
+    if account.visit:
+        await consume("account", f"visit {account.id}")
+        visits.require(account.visit, request.method, _route_of(request))
+    else:
+        await consume("account", account.id)
+        await _remember(account, authorization)
     confirmed = account.is_email_confirmed or not await features.has(
         account.email, features.EMAILS
     )
@@ -83,9 +93,15 @@ async def current_user(language: Language, authorization: Authorization = "") ->
         id=account.id,
         name=account.name,
         email=account.email,
-        is_admin=str(account.id) in Config.ADMIN_USER_IDS,
+        is_admin=not account.visit and str(account.id) in Config.ADMIN_USER_IDS,
         must_confirm_email=not confirmed,
+        visit=account.visit,
     )
+
+
+def _route_of(request: Request) -> str:
+    """As it was written, with the names of its parts."""
+    return getattr(request.scope.get("route"), "path", "?")
 
 
 AnyUser = Annotated[User, Depends(current_user)]
@@ -112,6 +128,28 @@ async def admin_user(user: CurrentUser) -> User:
 
 
 Admin = Annotated[User, Depends(admin_user)]
+
+
+async def backoffice(
+    request: Request,
+    language: Language,
+    authorization: Authorization = "",
+    key: Annotated[str, Header(alias="API-KEY", max_length=200)] = "",
+    by: Annotated[str, Header(alias="X-BY", pattern=r"^[A-Za-z0-9:-]{0,60}$")] = "",
+) -> str:
+    """Who is changing something. ARTA.Backoffice.API has a key that no app has."""
+    if not key:
+        user = await current_user(request, language, authorization)
+        return f"person:{(await admin_user(await confirmed_user(user))).id}"
+    given = hashlib.sha256(key.encode()).hexdigest()
+    # Always all of them, so the time it takes says nothing
+    if not any([compare_digest(given, one) for one in Config.ADMIN_KEYS_SHA256]):
+        await consume("wrong-key", address_of(request))
+        raise NotFound()
+    return by
+
+
+Office = Annotated[str, Depends(backoffice)]
 
 
 async def current_member(

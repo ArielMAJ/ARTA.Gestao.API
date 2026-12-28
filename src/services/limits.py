@@ -25,10 +25,10 @@ async def current() -> Limits:
     return found
 
 
-async def change(new: Limits, changed_by: int) -> Limits:
+async def change(new: Limits, by: str) -> Limits:
     """Each change is a new line, so that who made it isn't lost."""
     global _known
     async with system() as db:
-        db.add(PlatformLimits(values=new.model_dump(), changed_by=changed_by))
+        db.add(PlatformLimits(values=new.model_dump(), by=by))
     _known = None
     return new

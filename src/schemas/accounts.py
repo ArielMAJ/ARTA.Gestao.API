@@ -7,6 +7,7 @@ from pydantic import AfterValidator, BeforeValidator, EmailStr, Field
 from src.schemas.fields import Input, Output, text
 from src.schemas.limits import Limits
 from src.schemas.plans import Code
+from src.schemas.visits import Visit
 from src.utils import cnpj
 from src.utils.enums import Role
 
@@ -84,6 +85,10 @@ class ArtaCodeIn(Input):
 
     code: Annotated[str, Field(min_length=20, max_length=100)]
     verifier: Annotated[str, Field(pattern=r"^[A-Za-z0-9._~-]{43,128}$")]
+
+
+class CodeIn(Input):
+    code: LinkToken
 
 
 class ArtaTicketIn(Input):
@@ -205,6 +210,8 @@ class Me(Output):
     invitations: list[MyInvitation]
     deleted_companies: list[MyCompany]
     """Of which this person is an admin, and can still bring back"""
+    visit: Visit | None = None
+    """When it isn't the person, but who takes care of the platform"""
     limits: Limits
     """Of what is sent to the AI, for the app to stop before"""
 
@@ -274,8 +281,33 @@ class AdminCompany(Output):
     ai_daily_limit: int | None
     credits: int | None = None
     """Left, with the free ones. Empty when ARTA.Credits doesn't answer"""
+    plan: str | None = None
+    """The id of the last answer of ARTA.Billing"""
     ai_calls: int
     ai_cost_usd: float
+
+
+class PersonOfCompany(Output):
+    id: int
+    name: str
+    email: str
+    role: Role
+    seen_at: datetime
+
+
+class WholeCompany(AdminCompany):
+    phone: str
+    city: str
+    services_of_the_month: int
+    team: list[PersonOfCompany]
+
+
+class CompanyOfPerson(Output):
+    id: UUID
+    name: str
+    role: Role
+    plan: str | None
+    suspended: bool
 
 
 class AdminCompanyChange(Input):

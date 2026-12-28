@@ -133,5 +133,8 @@ class PlatformLimits(Base):
 
     id: Mapped[int] = mapped_column(Identity(), primary_key=True)
     values: Mapped[dict] = mapped_column(JSON)
-    changed_by: Mapped[int] = mapped_column(ForeignKey("people.id"))
+    changed_by: Mapped[int | None] = mapped_column(ForeignKey("people.id"))
+    """Of when they were changed in the app"""
+    by: Mapped[str | None] = mapped_column(String(60))
+    """The ARTA account that changed them in the backoffice"""
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())

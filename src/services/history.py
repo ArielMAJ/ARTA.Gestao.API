@@ -18,6 +18,7 @@ from src.database.models import Event, Expense, Form, Partner, Person, Service
 from src.schemas.history import Action, EventOut, HistoryPage, Module
 from src.services import plans
 from src.services.access import Member
+from src.services.visits import BY_SUPPORT, is_visit
 from src.utils import cursor
 from src.utils.enums import Role, Source
 
@@ -116,7 +117,8 @@ def write(
             target_id=str(target_id),
             target=target[:LONGEST],
             source=_said_by.get() if source is Source.MANUAL else source,
-            details={k: v for k, v in details.items() if v not in (None, "", [])},
+            details={k: v for k, v in details.items() if v not in (None, "", [])}
+            | ({BY_SUPPORT: True} if is_visit.get() else {}),
         )
     )
 
@@ -164,6 +166,7 @@ async def events(
         for event, name in rows[:limit]:
             out = EventOut.model_validate(event)
             out.person_name = name
+            out.by_support = bool(out.details.pop(BY_SUPPORT, False))
             items.append(out)
         away = await _away(db, items)
         for item in items:
