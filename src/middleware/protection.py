@@ -24,7 +24,7 @@ HEADERS = {
     "X-Frame-Options": "DENY",
 }
 MAX_JSON = 256 * 1024
-UPLOADS = ("/captures", "/assistant", "/messages")
+UPLOADS = "/messages"
 SUPPORT = "/support/tickets/"
 
 

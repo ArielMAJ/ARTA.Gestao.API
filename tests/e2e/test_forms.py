@@ -1,5 +1,7 @@
 """Each company chooses what it writes down, and how its prices are made."""
 
+from tests.e2e.test_ai import tell
+
 HOUSE = {
     "name": "Limpeza",
     "icon": "home",
@@ -126,7 +128,7 @@ async def test_categories_and_words_of_the_company(world, office):
     assert {c["key"] for c in saved["categories"] if c["archived"]} >= {"fuel", "other"}
 
     await make(office)
-    world.turn_on("ai-capture")
+    world.turn_on("ai-assistant")
     world.will_say(
         {
             "records": [
@@ -134,8 +136,7 @@ async def test_categories_and_words_of_the_company(world, office):
             ]
         }
     )
-    read = await office.staff.post(f"{office.url}/captures", data={"note": "2 quartos"})
-    [draft] = read.json()["drafts"]
+    [draft] = (await tell(office.staff, office, "2 quartos"))["drafts"]
     assert draft["fields"]["values"]["rooms"] == "2"
     system = world.asked[0]["messages"][0]["content"]
     assert "XPTO é o nome do depósito." in system

@@ -5,13 +5,13 @@ import json
 import pytest
 
 from src.services import limits
-from tests.e2e.test_ai import SERVICE, capture
+from tests.e2e.test_ai import SERVICE, tell
 from tests.unit.test_sound import wav
 
 
 @pytest.fixture(autouse=True)
 def forget(world):
-    world.turn_on("ai-capture")
+    world.turn_on("ai-assistant")
     limits._known = None
     yield
     limits._known = None
@@ -33,15 +33,15 @@ async def test_the_platform_chooses_the_limits(world, office, client_of):
     try:
         assert (await office.staff.get("/me")).json()["limits"] == new
         photo = ("a.png", b"\x89PNG\r\n\x1a\n" + b"0" * 600_000, "image/png")
-        refused = await capture(office.staff, office, files=(photo,))
-        assert refused.json()["error"]["code"] == "TOO_LARGE"
+        refused = await tell(office.staff, office, files=(photo,))
+        assert refused["code"] == "TOO_LARGE"
         small = ("a.wav", wav(1), "audio/wav")
-        refused = await capture(office.staff, office, files=(small, small))
-        assert refused.json()["error"]["code"] == "TOO_LARGE"
+        refused = await tell(office.staff, office, files=(small, small))
+        assert refused["code"] == "TOO_LARGE"
         assert not world.asked
         world.will_say({"records": [SERVICE]})
         long = ("a.wav", wav(30), "audio/wav")
-        assert (await capture(office.staff, office, files=(long,))).status_code == 200
+        assert (await tell(office.staff, office, files=(long,)))["drafts"]
         # Only the first 10 seconds arrived there
         assert len(json.dumps(world.asked[0])) < 10 * 16_000 * 4 / 3 + 40_000
     finally:

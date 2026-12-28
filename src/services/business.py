@@ -18,10 +18,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.database.engine import system, tenant
 from src.database.models import (
-    Capture,
-    CaptureReview,
+    DraftReview,
     Expense,
     Form,
+    KeptDrafts,
     Membership,
     Partner,
     Person,
@@ -914,8 +914,8 @@ async def _editable_expense(
 async def _review(db: AsyncSession, member: Member, ref, saved: dict) -> None:
     """Compares what the AI read with what the person saved."""
     capture = await db.scalar(
-        select(Capture).where(
-            Capture.id == ref.id, Capture.created_by == member.person_id
+        select(KeptDrafts).where(
+            KeptDrafts.id == ref.id, KeptDrafts.created_by == member.person_id
         )
     )
     if not capture or ref.position >= len(capture.drafts):
@@ -924,10 +924,10 @@ async def _review(db: AsyncSession, member: Member, ref, saved: dict) -> None:
     read = [field for field in draft if field in saved]
     corrected = [field for field in read if not _same(draft[field], saved[field])]
     # Saving the same one twice doesn't count twice
-    exists = await db.get(CaptureReview, (capture.id, ref.position))
+    exists = await db.get(DraftReview, (capture.id, ref.position))
     if not exists:
         db.add(
-            CaptureReview(
+            DraftReview(
                 capture_id=capture.id,
                 position=ref.position,
                 company_id=member.company_id,

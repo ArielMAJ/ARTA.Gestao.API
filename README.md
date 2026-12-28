@@ -54,8 +54,7 @@ They are in [.env.example](.env.example), with what each one does. Without `ARTA
 | Feature flag | What stops when it is off |
 |---|---|
 | `emails` | Every email. Nobody has to confirm the address, choosing another password disappears, and invitations go by link |
-| `ai-capture` | Reading photos, audios and texts |
-| `ai-assistant` | The assistant in the app |
+| `ai-assistant` | The assistant in the app, which also reads photos and audios |
 | `mcp` | The connections of other assistants, also the ones that already exist |
 | `plans` | The plans and their limits, the bars of what was used, and choosing if the credits are used |
 
