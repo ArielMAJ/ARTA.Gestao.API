@@ -20,6 +20,10 @@ Code = Annotated[
 ]
 
 
+PlanState = Literal["open", "unpaid", "ended"]
+"""Of a company that isn't free. `unpaid` never had a plan"""
+
+
 class PlanOut(Output):
     id: str
     name: str

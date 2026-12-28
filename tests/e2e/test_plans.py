@@ -53,6 +53,8 @@ class FakeBilling:
         self.plan = plan("team", dict(LARGE))
         self.refuse: tuple[int, str] | None = None
         self.is_down = False
+        self.free = False
+        """Nobody has a plan that is paid"""
 
     async def allow(self, **limits: int) -> None:
         """Changes the plan, some minutes after the last answer."""
@@ -81,6 +83,8 @@ class FakeBilling:
             return httpx.Response(200, json={**offer, "plans": [free, self.plan]})
         if path.endswith(("/checkout", "/credits", "/portal")):
             return httpx.Response(200, json={"url": "https://pay.example/1"})
+        if path.endswith("/checkout/close"):
+            return httpx.Response(204)
         if path.endswith("/coupon"):
             return httpx.Response(200, json={"percent": 20, "source": "coupon"})
         if path.endswith("/payments"):
@@ -99,6 +103,9 @@ class FakeBilling:
                 {"since": "2026-12-01T10:00:00Z", "plan": "Equipe", "percent": 5}
             ],
         }
+        if self.free:
+            free = {"plan": plan("free", dict(FREE)), "status": "free"}
+            mine |= {**free, "months": None, "price": None, "trial_days": 3}
         return httpx.Response(200, json=mine)
 
 
@@ -285,7 +292,7 @@ async def test_a_new_company_begins_with_one_type(billing, world, client_of):
     assert (body["code"], body["document"]) == ("ANA-7", "11222333000181")
     # It is created also when the plans don't answer
     billing.is_down = True
-    other = {"name": "Outra"}
+    other = {"name": "Dora", "kind": "personal"}
     assert (await dora.post("/companies", json=other)).status_code == 201
 
 
