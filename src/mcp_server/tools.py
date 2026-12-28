@@ -180,12 +180,12 @@ async def _settle(
         drafts.append(draft)
         return {"saved": False, "for_the_person_to_confirm": shown}
     if draft.kind in proposals.IN_THE_APP:
-        kept = await capture.keep(member, "text", [draft])
+        kept = await capture.keep(member, [draft])
         return {
             "saved": False,
             "next": "Access is only decided in the app. Give this link to the person, "
             "who confirms it there.",
-            "link": f"{Config.APP_URL}/capture?open={kept.id}",
+            "link": f"{Config.APP_URL}/confirm/{kept.id}",
             **shown,
         }
     if not confirmed:

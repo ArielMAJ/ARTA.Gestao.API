@@ -7,7 +7,6 @@ import json
 import logging
 from datetime import date
 from typing import Any
-from uuid import UUID
 
 from mcp.server.mcpserver.exceptions import ToolError
 from pydantic import BaseModel
@@ -19,7 +18,7 @@ from src.ai.writer import Writer
 from src.exceptions.errors import ApiError
 from src.mcp_server.server import server
 from src.mcp_server.tools import DRAFTED, SUPPORT, acting_as, is_for
-from src.services import credits, support
+from src.services import support
 from src.services.access import Member
 
 MAX_ROUNDS = 6
@@ -30,14 +29,6 @@ MAX_ANSWER = 12_000
 class Turn(BaseModel):
     role: str
     text: str
-
-
-class Answer(BaseModel):
-    text: str
-    used: list[str]
-    """Tools that it used, for the person to know where the numbers came from"""
-    capture_id: UUID | None = None
-    drafts: list[dict[str, Any]] = []
 
 
 SHOW = Tool(
@@ -103,20 +94,6 @@ def _for_models(schema: dict[str, Any], can_replace: bool = False) -> dict[str, 
     if can_replace:
         made["properties"]["replaces"] = REPLACES
     return made
-
-
-async def talk(
-    member: Member, turns: list[Turn], files: list[File], today: date
-) -> Answer:
-    async with credits.paid(member, await credits.action_of(files, alone="question")):
-        office = await capture.office_of(member)
-        text, used, drafts = await work(member, office, turns, files, today)
-    answer = Answer(text=text, used=used)
-    if drafts:
-        await with_files(member, drafts, files)
-        kept = await capture.keep(member, "assistant", drafts)
-        answer.capture_id, answer.drafts = kept.id, kept.drafts
-    return answer
 
 
 async def with_files(

@@ -10,11 +10,11 @@ from src.database.models.accounts import (
 from src.database.models.base import Base
 from src.database.models.business import (
     AiCall,
-    Capture,
-    CaptureReview,
+    DraftReview,
     Event,
     Expense,
     Form,
+    KeptDrafts,
     Partner,
     Service,
     ServiceShare,
@@ -31,8 +31,8 @@ from src.database.models.connections import (
 __all__ = [
     "AiCall",
     "Base",
-    "Capture",
-    "CaptureReview",
+    "KeptDrafts",
+    "DraftReview",
     "Chat",
     "ChatMessage",
     "Company",

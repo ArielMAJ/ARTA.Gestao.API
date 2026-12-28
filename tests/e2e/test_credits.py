@@ -8,7 +8,7 @@ import pytest
 from src.config.env import Config
 from src.schemas.limits import Limits
 from src.services import arta, limits
-from tests.e2e.test_ai import SERVICE, capture
+from tests.e2e.test_ai import SERVICE, tell
 from tests.e2e.test_mcp import call, key_of
 from tests.unit.test_sound import wav
 
@@ -101,14 +101,13 @@ def credits(world, monkeypatch):
     monkeypatch.setattr(arta, "_client", client)
     monkeypatch.setattr(Config, "CREDITS_URL", "http://credits")
     monkeypatch.setattr(Config, "OWNER_EMAIL", "help@example.com")
-    world.turn_on("ai-capture")
     world.turn_on("ai-assistant")
     return fake
 
 
 async def test_a_photo_is_paid_before_and_its_cost_is_written(world, office, credits):
     world.will_say({"records": [SERVICE]})
-    assert (await capture(office.staff, office)).status_code == 200
+    assert (await tell(office.staff, office))["drafts"]
     assert credits.steps == ["charge", "cost"]
     _, _, charge = credits.asked[0]
     owner = {"id": office.id, "person": str(office.people["admin"]["id"])}
@@ -118,26 +117,19 @@ async def test_a_photo_is_paid_before_and_its_cost_is_written(world, office, cre
 
 
 async def test_each_kind_of_use(world, office, credits):
-    world.will_say({"records": [SERVICE]})
-    await capture(office.staff, office, files=(), note="guincho 340 km")
     for seconds in (15, 16, 90):
         audio = ("a.wav", wav(seconds), "audio/wav")
         world.will_say({"records": [SERVICE]})
-        await capture(office.staff, office, files=(audio,))
+        await tell(office.staff, office, files=(audio,))
     world.will_say("Foram dois.")
-    turns = json.dumps([{"role": "user", "text": "quantos?"}])
-    await office.staff.post(f"{office.url}/assistant", data={"turns": turns})
+    await tell(office.staff, office, "quantos?", files=())
     actions = [body["action"] for _, _, body in credits.asked if "action" in body]
-    assert actions == ["text", "audio", "audio_long", "audio_long", "question"]
+    assert actions == ["audio", "audio_long", "audio_long", "question"]
 
 
 async def test_what_did_not_work_costs_nothing(world, office, credits):
     world.answers += [503, 503]
-    assert (await capture(office.admin, office)).status_code == 503
-    assert credits.steps == ["charge", "refund"]
-    credits.asked.clear()
-    world.will_say({"records": []})
-    assert (await capture(office.admin, office, note="oi")).status_code == 422
+    assert (await tell(office.admin, office))["code"] == "AI_UNAVAILABLE"
     assert credits.steps == ["charge", "refund"]
 
 
@@ -155,11 +147,9 @@ async def test_no_model_is_asked_without_credits(
     detail = {"code": theirs, "resets_at": "2026-12-26T03:00:00+00:00"}
     detail["limit"] = "session"
     credits.refuse["charge"] = (status, {"detail": detail})
-    refused = await capture(office.admin, office)
-    assert refused.status_code == status
-    error = refused.json()["error"]
-    assert (error["code"], error["resets_at"]) == (ours, detail["resets_at"])
-    assert error["limit"] == "session"
+    refused = await tell(office.admin, office)
+    assert (refused["code"], refused["resets_at"]) == (ours, detail["resets_at"])
+    assert refused["limit"] == "session"
     assert credits.steps == ["charge"] and not world.asked
 
 
@@ -168,8 +158,7 @@ async def test_no_model_is_asked_without_credits(
 )
 async def test_without_an_answer_no_model_is_asked(world, office, credits, problem):
     credits.refuse["charge"] = problem
-    refused = await capture(office.admin, office)
-    assert refused.json()["error"]["code"] == "AI_UNAVAILABLE"
+    assert (await tell(office.admin, office))["code"] == "AI_UNAVAILABLE"
     assert not world.asked
     # It may have been charged, unless it was refused
     was_refused = problem == (401, {"detail": "no"})
@@ -179,13 +168,13 @@ async def test_without_an_answer_no_model_is_asked(world, office, credits, probl
 async def test_what_is_ready_is_not_lost_with_its_cost(world, office, credits):
     credits.refuse["cost"] = httpx.ReadTimeout("slow")
     world.will_say({"records": [SERVICE]})
-    assert (await capture(office.admin, office)).status_code == 200
+    assert (await tell(office.admin, office))["drafts"]
 
 
 async def test_what_the_company_sees(office, credits, make_office):
     seen = (await office.staff.get(f"{office.url}/credits")).json()
     assert (seen["credits"], seen["allowance_left"]) == (10, 2)
-    one = {"audio": 1, "audio_long": 1, "text": 1, "question": 1, "mcp": 1}
+    one = {"audio": 1, "audio_long": 1, "question": 1, "mcp": 1}
     assert seen["prices"] == {"photo": 2, **one}
     assert seen["support"]["email"] == "help@example.com"
     assert "own_rules" not in seen
@@ -251,10 +240,9 @@ async def test_giving_back_does_not_let_anyone_try_for_ever(
     world, office, credits, monkeypatch
 ):
     monkeypatch.setattr("src.services.credits.MAX_TRIES", 1)
-    world.will_say({"records": []})
-    await capture(office.admin, office, note="oi")
-    again = await capture(office.admin, office, note="oi")
-    assert again.json()["error"]["code"] == "AI_LIMIT"
+    world.answers += [503, 503]
+    await tell(office.admin, office)
+    assert (await tell(office.admin, office))["code"] == "AI_LIMIT"
 
 
 METERED = {
@@ -290,8 +278,7 @@ async def test_what_is_sent_together_is_read_together(world, office, credits):
     photo = ("a.png", b"\x89PNG\r\n\x1a\n" + b"0" * 60, "image/png")
     world.will_say({"records": [SERVICE]})
     files = (photo, ("b.wav", wav(3), "audio/wav"))
-    read = await capture(office.staff, office, files=files, note="foi ontem")
-    assert read.status_code == 200
+    assert (await tell(office.staff, office, "foi ontem", files))["drafts"]
     # One request, and one charge
     assert credits.steps == ["charge", "cost"] and len(world.asked) == 1
     said = json.dumps(world.asked[0]["messages"][-1], ensure_ascii=False)

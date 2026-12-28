@@ -25,7 +25,7 @@ from src.ai.models import File, Message, Reply
 from src.ai.office import Draft, Office, Read, find_named, find_partner, short, simple
 from src.ai.reading import SETUP_KINDS, Record, answer_schema, to_record
 from src.database.engine import tenant
-from src.database.models import Capture
+from src.database.models import KeptDrafts
 from src.exceptions.errors import ApiError
 from src.schemas.fields import reasonable_date
 from src.schemas.forms import FieldType, FormOut, LineKind, read_value
@@ -355,36 +355,28 @@ def _count(drafts: list[Draft]) -> int:
     return sum(len(draft.problems) + draft.is_bare for draft in drafts)
 
 
-async def keep(
-    member: Member,
-    kind: str,
-    drafts: list[Draft],
-    heard: str = "",
-    capture_id: UUID | None = None,
-) -> Capture:
-    """Remembers what was read, to compare with what the person saves."""
+async def keep(member: Member, drafts: list[Draft]) -> KeptDrafts:
+    """For a person to confirm, and to compare with what they save."""
     # As the database will give them back
     values = json.loads(json.dumps([draft.as_json() for draft in drafts]))
-    kept = Capture(
-        id=capture_id or uuid4(),
+    kept = KeptDrafts(
+        id=uuid4(),
         company_id=member.company_id,
         created_by=member.person_id,
-        kind=kind,
         drafts=values,
-        heard=heard,
     )
     async with tenant(member.company_id) as db:
         db.add(kept)
     return kept
 
 
-async def find(member: Member, capture_id: UUID) -> Capture | None:
+async def find(member: Member, capture_id: UUID) -> KeptDrafts | None:
     """Only what this person sent."""
     async with tenant(member.company_id) as db:
         return await db.scalar(
-            select(Capture).where(
-                Capture.id == capture_id,
-                Capture.company_id == member.company_id,
-                Capture.created_by == member.person_id,
+            select(KeptDrafts).where(
+                KeptDrafts.id == capture_id,
+                KeptDrafts.company_id == member.company_id,
+                KeptDrafts.created_by == member.person_id,
             )
         )

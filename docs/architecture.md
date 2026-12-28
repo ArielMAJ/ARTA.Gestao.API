@@ -18,7 +18,7 @@ flowchart TD
     talk --> assistant["ai/assistant"]
     talk --> chats["services/chats<br/><i>the conversations of each person</i>"]
     chats --> engine
-    entrypoints --> capture["ai/capture"]
+    talk --> capture["ai/capture"]
     assistant -->|"the same tools, in the process"| mcp
     capture --> models["ai/models<br/><i>AI Gateway, or Google</i>"]
     assistant --> models
@@ -114,7 +114,7 @@ sequenceDiagram
   can be asked again. One that failed costs nothing.
 - The model gets the messages and the drafts that it prepared, and not the results of old tools: they may have changed,
   so it looks again.
-- What it wants to save is always a draft that waits for a yes, and `captures.settled` remembers what was done with each
+- What it wants to save is always a draft that waits for a yes, and `drafts.settled` remembers what was done with each
   one, so that opening an old conversation doesn't offer it twice. The draft is kept as it was when that happened, with
   what the person corrected and the id of what was made. It is only to be seen again: nothing is saved from it.
 
@@ -227,12 +227,12 @@ erDiagram
     forms ||--o{ services : "of this type"
     partners ||--o{ services : "pays for"
     services ||--o{ service_shares : "seen by"
-    companies ||--o{ captures : "what the AI read"
-    captures ||--o{ capture_reviews : "what the person corrected"
+    companies ||--o{ drafts : "what the AI prepared"
+    drafts ||--o{ draft_reviews : "what the person corrected"
     people ||--o{ chats : "talks in"
     companies ||--o{ chats : "about"
     chats ||--o{ chat_messages : "has"
-    captures |o--o| chat_messages : "what the answer prepared"
+    drafts |o--o| chat_messages : "what the answer prepared"
     companies ||--o{ ai_calls : "tokens, cost, time"
     companies ||--o{ events : "who did what"
     companies ||--o{ platform_visits : "looked at by"

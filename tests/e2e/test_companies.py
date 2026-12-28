@@ -210,7 +210,9 @@ async def test_who_takes_care_of_the_platform_sees_all_and_changes_nothing(
     path = f"{office.url}/services"
     assert (await platform.post(path, json=body)).status_code == 403
     assert (await platform.delete(f"{path}/{service['id']}")).status_code == 403
-    assert (await platform.post(f"{office.url}/assistant")).status_code == 403
+    assert (
+        await platform.post(f"{office.url}/chats/{uuid4()}/messages")
+    ).status_code == 403
 
     # It is written down for the platform, and isn't something that the company did
     async with system() as db:

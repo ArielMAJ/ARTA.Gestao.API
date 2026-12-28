@@ -257,7 +257,7 @@ async def _name(member: Member, text: str, files: list[File]) -> tuple[str, str]
     if not sounds and len(plain) <= SHORT:
         return plain or "Foto enviada", ""
     first = plain[: SHORT * 2].rsplit(" ", 1)[0] if plain else "Áudio enviado"
-    if not await features.has(member.email, features.CAPTURE):
+    if not await features.has(member.email, features.ASSISTANT):
         return first, ""
     try:
         asked = Message("user", plain or "Está no áudio.", tuple(sounds))

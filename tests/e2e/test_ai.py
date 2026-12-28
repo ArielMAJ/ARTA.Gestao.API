@@ -1,6 +1,7 @@
 import json
 from uuid import UUID, uuid4
 
+import pytest
 from sqlalchemy import select
 
 from src.database.engine import tenant
@@ -19,16 +20,29 @@ SERVICE = {
 }
 
 
-async def capture(client, office, files=(JPEG,), **data):
-    return await client.post(
-        f"{office.url}/captures", files=[("files", file) for file in files], data=data
+async def tell(client, office, text="", files=(JPEG,), **data) -> dict:
+    """What a new conversation answers, or why it doesn't."""
+    answer = await client.post(
+        f"{office.url}/chats/{uuid4()}/messages",
+        data={"text": text, **data},
+        files=[("files", file) for file in files],
     )
+    if answer.status_code != 200:
+        return {"status": answer.status_code, **answer.json()["error"]}
+    lines = answer.text.split("\n\n")
+    events = [json.loads(line[6:]) for line in lines if line.startswith("data: ")]
+    ended = next(one for one in events if one["type"] in ("done", "failed"))
+    return ended.get("message", ended)
+
+
+@pytest.fixture(autouse=True)
+def turned_on(world):
+    world.turn_on("ai-assistant")
 
 
 async def test_photo_to_service_and_how_right_it_was(world, office, client_of):
-    world.turn_on("ai-capture")
     world.will_say({"records": [SERVICE]})
-    read = (await capture(office.staff, office)).json()
+    read = await tell(office.staff, office)
     [draft] = read["drafts"]
     assert draft["problems"] == []
     sent = world.asked[0]["messages"][1]["content"]
@@ -55,27 +69,20 @@ async def test_photo_to_service_and_how_right_it_was(world, office, client_of):
     assert model["cost_usd"] > 0
 
 
-async def test_a_reading_is_there_later(world, office):
-    world.turn_on("ai-capture")
+async def test_what_waits_is_only_of_who_asked(world, office):
+    path = f"{office.url}/drafts"
+    assert (await office.staff.get(f"{path}/{uuid4()}")).status_code == 404
     world.will_say({"heard": "Fiz um guincho", "records": [SERVICE]})
-    chosen = str(uuid4())
-    path = f"{office.url}/captures/{chosen}"
-    assert (await office.staff.get(path)).status_code == 404
-    read = (await capture(office.staff, office, capture_id=chosen)).json()
-    assert (read["capture_id"], read["heard"]) == (chosen, "Fiz um guincho")
-    assert (await office.staff.get(path)).json() == read
+    read = await tell(office.staff, office)
+    path += f"/{read['capture_id']}"
+    kept = (await office.staff.get(path)).json()
+    assert (kept["drafts"], kept["settled"]) == (read["drafts"], {})
     assert (await office.admin.get(path)).status_code == 404
 
-    # Sent twice, it is read once
-    again = await capture(office.staff, office, capture_id=chosen)
-    assert again.json() == read
-    assert len(world.asked) == 1
 
-
-async def test_capture_of_someone_else(world, office):
-    world.turn_on("ai-capture")
+async def test_drafts_of_someone_else(world, office):
     world.will_say({"records": [SERVICE]})
-    read = (await capture(office.admin, office)).json()
+    read = await tell(office.admin, office)
     stolen = {"id": read["capture_id"], "position": 0}
     answer = await office.staff.post(
         f"{office.url}/services", json=office.body(capture=stolen)
@@ -84,32 +91,25 @@ async def test_capture_of_someone_else(world, office):
 
 
 async def test_when_it_is_off_or_there_is_nothing_to_read(world, office):
-    off = await capture(office.admin, office)
-    assert off.json()["error"]["code"] == "FEATURE_OFF"
-    world.turn_on("ai-capture")
-    empty = await capture(office.admin, office, files=())
-    assert empty.json()["error"]["code"] == "NOTHING_FOUND"
-    wrong = await capture(
-        office.admin, office, files=(("a.jpg", b"<svg>", "image/jpeg"),)
-    )
-    assert wrong.status_code == 415
+    world.turn_off("ai-assistant")
+    assert (await tell(office.admin, office))["code"] == "FEATURE_OFF"
+    world.turn_on("ai-assistant")
+    assert (await tell(office.admin, office, files=()))["status"] == 422
+    wrong = ("a.jpg", b"<svg>", "image/jpeg")
+    assert (await tell(office.admin, office, files=(wrong,)))["status"] == 415
     large = ("a.jpg", b"\xff\xd8\xff" + b"0" * (4 * 1024 * 1024), "image/jpeg")
-    assert (await capture(office.admin, office, files=(large,))).status_code == 413
-    world.will_say({"records": []})
-    nothing = await capture(office.admin, office, note="bom dia")
-    assert nothing.json()["error"]["code"] == "NOTHING_FOUND"
+    assert (await tell(office.admin, office, files=(large,)))["status"] == 413
+    assert not world.asked
 
 
 async def test_another_model_answers_when_the_first_is_down(world, office):
-    world.turn_on("ai-capture")
     world.answers.append(503)
     world.will_say({"records": [SERVICE]})
-    assert (await capture(office.admin, office)).status_code == 200
+    assert len((await tell(office.admin, office))["drafts"]) == 1
     first, second = world.asked
     assert first["model"] != second["model"]
     world.answers += [503, 503]
-    down = await capture(office.admin, office)
-    assert down.json()["error"]["code"] == "AI_UNAVAILABLE"
+    assert (await tell(office.admin, office))["code"] == "AI_UNAVAILABLE"
 
 
 def never_ending(**message) -> dict:
@@ -129,60 +129,50 @@ async def calls_of(office) -> list:
 
 
 async def test_an_answer_that_never_ends_is_cut_and_not_used(world, office):
-    world.turn_on("ai-capture")
     world.answers.append(never_ending())
     world.will_say({"records": [SERVICE]})
-    read = await capture(office.admin, office)
-    assert [draft["problems"] for draft in read.json()["drafts"]] == [[]]
+    read = await tell(office.admin, office)
+    assert [draft["problems"] for draft in read["drafts"]] == [[]]
     assert {asked["max_tokens"] for asked in world.asked} == {12000}
-    [(ok, cost)] = await calls_of(office)
+    [(ok, cost), *_] = await calls_of(office)
     # What was thrown away was paid too
     assert ok and cost > 0.04
 
     world.answers += [never_ending(), never_ending()]
-    down = await capture(office.admin, office)
-    assert down.json()["error"]["code"] == "AI_UNAVAILABLE"
-    assert "wasted" not in down.text
-    assert (await calls_of(office))[1:] == [(False, 0.08)]
+    down = await tell(office.admin, office)
+    assert down["code"] == "AI_UNAVAILABLE" and "wasted" not in down
+    assert (await calls_of(office))[-1] == (False, 0.08)
 
 
 async def test_a_tool_cut_in_the_middle_is_not_called(world, office):
-    world.turn_on("ai-assistant")
     cut = {"name": "search_services", "arguments": '{"search": "aaaa'}
     world.answers.append(
         never_ending(content="", tool_calls=[{"id": "1", "function": cut}])
     )
     world.will_say("Nenhum.")
-    answer = (await ask(office.admin, office, "quantos serviços?")).json()
+    answer = await ask(office.admin, office, "quantos serviços?")
     assert (answer["text"], answer["used"]) == ("Nenhum.", [])
 
 
 async def test_limit_of_the_company(world, office, client_of):
-    world.turn_on("ai-capture")
     admin = client_of(world.add(id=1))
     limits = {"suspended": False, "ai_daily_limit": 1}
     await admin.put(f"/admin/companies/{office.id}", json=limits)
     world.will_say({"records": [SERVICE]})
-    assert (await capture(office.admin, office)).status_code == 200
+    assert (await tell(office.admin, office))["state"] == "done"
     # It is of the company, not of the person
-    over = await capture(office.staff, office)
-    assert over.status_code == 429
-    assert over.json()["error"]["code"] == "AI_LIMIT"
+    assert (await tell(office.staff, office))["code"] == "AI_LIMIT"
 
 
-async def ask(client, office, *texts):
-    turns = [{"role": "user", "text": text} for text in texts]
-    return await client.post(
-        f"{office.url}/assistant", data={"turns": json.dumps(turns)}
-    )
+async def ask(client, office, text) -> dict:
+    return await tell(client, office, text, files=())
 
 
 async def test_assistant_looks_with_the_tools(world, office):
-    world.turn_on("ai-assistant")
     await office.service(protocol="hidden")
     world.will_say("", calls=[("search_services", {"search": ""})])
     world.will_say("Foi 1 serviço.")
-    answer = (await ask(office.admin, office, "quantos serviços?")).json()
+    answer = await ask(office.admin, office, "quantos serviços?")
     assert answer["text"] == "Foi 1 serviço."
     assert answer["used"] == ["search_services"]
     assert "hidden" in world.asked[1]["messages"][-1]["content"]
@@ -195,20 +185,18 @@ async def test_assistant_looks_with_the_tools(world, office):
 
 
 async def test_assistant_only_drafts(world, office):
-    world.turn_on("ai-assistant")
     values = [{"field": "km", "value": "60"}, {"field": "exit_fee", "value": "180"}]
     service = {"form": "guincho", "date": "2026-12-13", "values": values}
     world.will_say("", calls=[("create_service", service)])
     world.will_say("Pronto para conferir.")
-    answer = (await ask(office.admin, office, "anota aí")).json()
+    answer = await ask(office.admin, office, "anota aí")
     assert answer["drafts"][0]["fields"]["values"]["km"] == "60"
     assert (await office.admin.get(f"{office.url}/services")).json()["count"] == 0
 
 
 async def test_assistant_with_a_tool_that_does_not_exist(world, office):
-    world.turn_on("ai-assistant")
     world.will_say("", calls=[("drop_tables", {}), ("change_service", {})])
     world.will_say("Não consigo.")
     answer = await ask(office.admin, office, "apague tudo")
-    assert answer.status_code == 200
+    assert answer["state"] == "done"
     assert "Error" in world.asked[1]["messages"][-1]["content"]

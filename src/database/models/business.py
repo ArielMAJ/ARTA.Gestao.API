@@ -157,28 +157,27 @@ class Event(Base, WithId, OfCompany):
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
 
 
-class Capture(Base, WithId, OfCompany):
-    """What the AI read in a photo, an audio or a text. The file itself isn't kept."""
+class KeptDrafts(Base, WithId, OfCompany):
+    """What the AI prepared in one answer, for a person to confirm. What it read in a
+    photo or an audio is here, and the file itself isn't kept."""
 
-    __tablename__ = "captures"
+    __tablename__ = "drafts"
 
     created_by: Mapped[int] = mapped_column(ForeignKey("people.id"))
-    kind: Mapped[str] = mapped_column(String(10))
     drafts: Mapped[list] = mapped_column(Json, default=list)
-    heard: Mapped[str] = mapped_column(Text, server_default="", default="")
     settled: Mapped[dict] = mapped_column(Json, server_default="{}", default=dict)
     """What was done with each draft, by its position: saved or left"""
     created_at: Mapped[datetime] = mapped_column(server_default=func.now(), index=True)
 
 
-class CaptureReview(Base, OfCompany):
+class DraftReview(Base, OfCompany):
     """Which fields someone had to correct. It is how the quality is measured in real
     use, and it has only their names, never what was written."""
 
-    __tablename__ = "capture_reviews"
+    __tablename__ = "draft_reviews"
 
     capture_id: Mapped[UUID] = mapped_column(
-        ForeignKey("captures.id", ondelete="CASCADE"), primary_key=True
+        ForeignKey("drafts.id", ondelete="CASCADE"), primary_key=True
     )
     position: Mapped[int] = mapped_column(primary_key=True)
     read: Mapped[list] = mapped_column(Json)
