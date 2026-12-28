@@ -83,6 +83,8 @@ class Config:
     FLAGS_URL = _text("ARTA_FLAGS_URL").rstrip("/")
     FLAGS_API_KEY = _text("ARTA_FLAGS_API_KEY")
     FLAGS_BYPASS_SECRET = _text("ARTA_FLAGS_BYPASS_SECRET")
+    # How long the answers are remembered. The browser tests don't wait for it
+    FLAGS_REMEMBER_SECONDS = int(_text("ARTA_FLAGS_REMEMBER_SECONDS", "15"))
     NOTIFICATIONS_URL = _text("NOTIFICATIONS_URL").rstrip("/")
     NOTIFICATIONS_API_KEY = _text("NOTIFICATIONS_API_KEY")
     NOTIFICATIONS_BYPASS_SECRET = _text("NOTIFICATIONS_BYPASS_SECRET")
