@@ -19,6 +19,7 @@ from src.entrypoints import (
     history,
     monitoring,
     plans,
+    support,
 )
 from src.exceptions import errors
 from src.mcp_server.server import PATHS, McpApp
@@ -50,7 +51,18 @@ def get_app() -> FastAPI:
     app.add_exception_handler(errors.ApiError, errors.on_api_error)
     app.add_exception_handler(RequestValidationError, errors.on_wrong_input)
     app.add_exception_handler(HTTPException, errors.on_http_error)
-    routes = (monitoring, auth, companies, business, history, ai, credits, plans, admin)
+    routes = (
+        monitoring,
+        auth,
+        companies,
+        business,
+        history,
+        ai,
+        credits,
+        plans,
+        support,
+        admin,
+    )
     for part in routes:
         app.include_router(part.router)
     mcp = McpApp()

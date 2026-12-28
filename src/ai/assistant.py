@@ -18,8 +18,8 @@ from src.ai.reading import PREFIX, to_record
 from src.ai.writer import Writer
 from src.exceptions.errors import ApiError
 from src.mcp_server.server import server
-from src.mcp_server.tools import DRAFTED, acting_as, is_for
-from src.services import credits
+from src.mcp_server.tools import DRAFTED, SUPPORT, acting_as, is_for
+from src.services import credits, support
 from src.services.access import Member
 
 MAX_ROUNDS = 6
@@ -58,6 +58,7 @@ SHOW = Tool(
 
 
 async def _tools(member: Member) -> list[Tool]:
+    has_support = await support.is_on(member.email)
     return [
         Tool(
             tool.name,
@@ -65,7 +66,7 @@ async def _tools(member: Member) -> list[Tool]:
             _for_models(tool.input_schema, can_replace=tool.name in DRAFTED),
         )
         for tool in await server.list_tools()
-        if is_for(member, tool.name)
+        if is_for(member, tool.name) and (has_support or tool.name not in SUPPORT)
     ] + [SHOW]
 
 
@@ -112,9 +113,27 @@ async def talk(
         text, used, drafts = await work(member, office, turns, files, today)
     answer = Answer(text=text, used=used)
     if drafts:
+        await with_files(member, drafts, files)
         kept = await capture.keep(member, "assistant", drafts)
         answer.capture_id, answer.drafts = kept.id, kept.drafts
     return answer
+
+
+async def with_files(
+    member: Member, drafts: list[capture.Draft], files: list[File]
+) -> None:
+    """The audio or the photo of who asks for help goes with the ticket, if they agree
+    with it. Only that: the other files are never kept."""
+    tickets = [one for one in drafts if one.kind == "ticket"]
+    if not tickets or not files:
+        return
+    try:
+        kept = await support.keep_files(member, files)
+    except ApiError:
+        # What was said is in the ticket anyway
+        return
+    tickets[0].fields["file_ids"] = kept
+    tickets[0].fields["kinds"] = [one.mime.split("/")[0] for one in files]
 
 
 async def work(

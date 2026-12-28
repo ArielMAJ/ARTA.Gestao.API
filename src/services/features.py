@@ -19,6 +19,7 @@ CAPTURE = "ai-capture"
 ASSISTANT = "ai-assistant"
 MCP = "mcp"
 PLANS = "plans"
+SUPPORT = "support"
 
 # With what each one needs. Turning that off turns it off too
 FEATURES: dict[str, str | None] = {
@@ -27,6 +28,7 @@ FEATURES: dict[str, str | None] = {
     ASSISTANT: None,
     MCP: None,
     PLANS: None,
+    SUPPORT: None,
 }
 
 REMEMBER_FOR = 15
