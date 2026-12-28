@@ -334,6 +334,9 @@ async def test_only_admins_buy(billing, office, make_office):
     assert sent["checkout"]["coupon"] == "NATAL20"
     assert sent["checkout"]["person"] == str(office.people["admin"]["id"])
     assert sent["checkout"]["done_url"].startswith(Config.APP_URL)
+    # Where the email about a trial says that it can be cancelled
+    assert sent["checkout"]["plan_url"] == f"{Config.APP_URL}/plan"
+    assert sent["checkout"]["app"] == "ARTA Gestão"
     assert sent["credits"]["pack"] == "p20"
     paid = await office.admin.get(f"{office.url}/plan/payments")
     assert paid.json()[0]["amount"] == 14900
