@@ -104,7 +104,9 @@ def _my_company(company: Company, role: str) -> MyCompany:
 
 async def create(user: User, new: CompanyIn) -> MyCompany:
     await consume("company", user.id)
-    values = new.model_dump(exclude={"template", "first_form", "invite_code"})
+    values = new.model_dump(
+        exclude={"template", "first_form", "invite_code", "browser", "screen"}
+    )
     has_plans = await plans.is_on(user.email)
     allowed = await plans.free_limit("forms") if has_plans else None
     company = Company(**values, id=uuid4(), created_by=user.id)
@@ -123,7 +125,7 @@ async def create(user: User, new: CompanyIn) -> MyCompany:
             company.name,
         )
     if has_plans:
-        await plans.register(company, user.id, new.invite_code)
+        await plans.register(company, user, new)
     return _my_company(company, Role.ADMIN)
 
 

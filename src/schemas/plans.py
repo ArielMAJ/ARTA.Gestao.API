@@ -6,7 +6,7 @@ from uuid import UUID
 
 from pydantic import BeforeValidator, Field
 
-from src.schemas.fields import Input, Output
+from src.schemas.fields import Input, Output, text
 from src.schemas.history import Module
 
 LimitName = Literal["people", "forms", "payers", "records", "connections"]
@@ -35,6 +35,14 @@ class Pack(Output):
     id: str
     price: int
     credits: int
+
+
+class RefusedTrial(Output):
+    """It ended when it began, as the card or the person already had one"""
+
+    plan: str
+    reason: str
+    at: datetime
 
 
 class PlansOut(Output):
@@ -71,10 +79,13 @@ class MyPlan(Output):
     status: Literal["free", "trial", "active", "late"]
     months: int | None = None
     price: int | None = None
+    currency: str = "BRL"
+    """Of the plan that it has, or of the one that it would begin from here"""
     trial_ends_at: datetime | None = None
     period_ends_at: datetime | None = None
     ends_at_period: bool = False
     trial_days: int = 0
+    refused_trial: RefusedTrial | None = None
     discount: Discount | None = None
     code: str = ""
     invited: list[Invited] = []
@@ -90,8 +101,19 @@ Language = Literal["pt-BR", "en", "es"]
 """Of the page where it is paid"""
 
 
-class CheckoutIn(Chosen):
+class FromBrowser(Input):
+    """To give one trial to each person. ARTA.Billing only keeps hashes of them"""
+
+    browser: Annotated[str, Field(pattern=r"^[A-Za-z0-9_-]{16,80}$")] | None = None
+    """What the app keeps in the browser, for whoever uses it"""
+    screen: text(80) = ""
+    """Its size, time zone and language"""
+
+
+class CheckoutIn(Chosen, FromBrowser):
     coupon: Code | None = None
+    trial: bool = False
+    """If the person was told that there is one"""
     language: Language = "pt-BR"
 
 
@@ -113,6 +135,7 @@ class PaymentOut(Output):
     months: int
     credits: int
     amount: int
+    currency: str = "BRL"
     paid_at: datetime
     refunded_at: datetime | None
 

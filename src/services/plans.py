@@ -31,11 +31,13 @@ from src.database.models import (
     Service,
 )
 from src.exceptions.errors import ApiError, NotFound, Unavailable
+from src.schemas.accounts import CompanyIn
 from src.schemas.plans import (
     CheckoutIn,
     Chosen,
     CouponIn,
     Discount,
+    FromBrowser,
     GoTo,
     LimitName,
     MyPlan,
@@ -45,9 +47,10 @@ from src.schemas.plans import (
     Use,
 )
 from src.services import features
-from src.services.access import Member
+from src.services.access import Member, User
 from src.services.arta import ask
 from src.utils.enums import Role
+from src.utils.visitors import country, looks_of
 
 REMEMBER_FOR = 30
 ASK_AGAIN_AFTER = timedelta(minutes=5)
@@ -68,6 +71,7 @@ REFUSALS = {
     "NEEDS_PLAN": 403,
     "NOT_A_TRIAL": 409,
     "PAYMENT_REFUSED": 402,
+    "TRIAL_USED": 409,
 }
 """What ARTA.Billing says that the person has to know"""
 
@@ -250,8 +254,15 @@ async def _count(
 # The plans and the payments
 
 
-async def offered() -> PlansOut:
-    return PlansOut(**await _billing("GET", "/plans"))
+async def offered(company_id: UUID | None = None) -> PlansOut:
+    """In the currency of the plan of the company, or of where the person is."""
+    params = {"owner": str(company_id)} if company_id else {}
+    return PlansOut(**await _billing("GET", "/plans", params=_here(params)))
+
+
+def _here(params: dict[str, str] | None = None) -> dict[str, str]:
+    where = country.get()
+    return {**(params or {}), **({"country": where} if where else {})}
 
 
 async def of_company(member: Member) -> MyPlan:
@@ -259,7 +270,7 @@ async def of_company(member: Member) -> MyPlan:
 
 
 async def _ask_plan(company_id: UUID) -> MyPlan:
-    found = MyPlan(**await _billing("GET", f"/owners/{company_id}"))
+    found = MyPlan(**await _billing("GET", f"/owners/{company_id}", params=_here()))
     await _keep(company_id, found)
     return found
 
@@ -276,7 +287,13 @@ async def _describe(member: Member, found: MyPlan) -> MyPlan:
         }
     if member.role not in (Role.ADMIN, Role.PLATFORM):
         found = found.model_copy(
-            update={"price": None, "discount": None, "code": "", "invited": []}
+            update={
+                "price": None,
+                "discount": None,
+                "code": "",
+                "invited": [],
+                "refused_trial": None,
+            }
         )
     return found
 
@@ -287,9 +304,15 @@ def _document(company: Company) -> str | None:
     return plain if 5 <= len(plain) <= 20 else None
 
 
-async def register(company: Company, person_id: int, code: str | None) -> None:
+async def register(company: Company, user: User, new: CompanyIn) -> None:
     """Who it is, and who invited it. Without an answer the company exists anyway."""
-    body = {"person": str(person_id), "document": _document(company), "code": code}
+    body = {
+        "person": str(user.id),
+        "document": _document(company),
+        "email": user.email,
+        "code": new.invite_code,
+        **_from(new),
+    }
     try:
         found = MyPlan(**await _billing("PUT", f"/owners/{company.id}", body))
         await _keep(company.id, found)
@@ -301,8 +324,9 @@ async def checkout(member: Member, new: CheckoutIn) -> GoTo:
     async with system() as db:
         company = await db.get_one(Company, member.company_id)
     body = {
-        **new.model_dump(),
+        **new.model_dump(exclude={"browser", "screen"}),
         **_buyer(member),
+        **_from(new),
         "person": str(member.company_creator),
         "document": _document(company),
         "done_url": f"{Config.APP_URL}/plan?paid=yes",
@@ -320,8 +344,14 @@ async def buy(member: Member, new: PackIn) -> GoTo:
         **_buyer(member),
         "done_url": f"{Config.APP_URL}/usage?paid=yes",
         "back_url": f"{Config.APP_URL}/credits",
+        **_here(),
     }
     return GoTo(**await _billing("POST", f"/owners/{member.company_id}/credits", body))
+
+
+def _from(new: FromBrowser) -> dict[str, str | None]:
+    """Where it comes from: the price, and if it already had a trial, depend on it."""
+    return {"browser": new.browser, "looks": looks_of(new.screen), **_here()}
 
 
 def _buyer(member: Member) -> dict[str, str]:
@@ -354,7 +384,12 @@ async def payments(member: Member) -> list[PaymentOut]:
     return [PaymentOut(**one) for one in found]
 
 
-async def _billing(method: str, path: str, body: dict[str, Any] | None = None) -> Any:
+async def _billing(
+    method: str,
+    path: str,
+    body: dict[str, Any] | None = None,
+    params: dict[str, str] | None = None,
+) -> Any:
     if not Config.BILLING_URL:
         raise Unavailable(code="PLANS_UNAVAILABLE")
     try:
@@ -365,6 +400,7 @@ async def _billing(method: str, path: str, body: dict[str, Any] | None = None) -
             Config.BILLING_BYPASS_SECRET,
             timeout=25 if method == "POST" else 8,
             **({"json": body} if body is not None else {}),
+            **({"params": params} if params else {}),
         )
     except httpx.HTTPError as error:
         logger.error(f"ARTA.Billing failed: {type(error).__name__}")

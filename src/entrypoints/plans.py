@@ -48,6 +48,12 @@ async def get_plans(user: CurrentUser) -> PlansOut:
     return await plans.offered()
 
 
+@router.get("/companies/{company_id}/plans")
+async def get_plans_for(member: PlanMember) -> PlansOut:
+    """Who has a plan sees the others in the currency that it pays with."""
+    return await plans.offered(member.company_id)
+
+
 @router.get(PATH)
 async def get_plan(member: PlanMember) -> MyPlan:
     """The one that the company has, and how much of each limit it uses."""
