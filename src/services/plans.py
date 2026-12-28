@@ -44,6 +44,7 @@ from src.schemas.plans import (
     PackIn,
     PaymentOut,
     PlansOut,
+    PlanState,
     Use,
 )
 from src.services import features
@@ -110,6 +111,48 @@ async def known_plan(member: Member) -> CompanyPlan | None:
     return await _kept(member.company_id, member.email)
 
 
+async def state_of(company_id: UUID, needs_plan: bool, email: str) -> PlanState:
+    """Of a company that isn't free: if it can be used, or is only to look."""
+    if not needs_plan or not await is_on(email):
+        return "open"
+    kept = await _kept(company_id, email)
+    if not (kept and kept.is_paid):
+        # It may have just been paid, and another server knows it
+        async with system() as db:
+            kept = await db.get(CompanyPlan, company_id) or kept
+        if kept and kept.is_paid:
+            _remember(company_id, kept)
+    if kept and kept.is_paid:
+        return "open"
+    return "ended" if kept and kept.began_at else "unpaid"
+
+
+async def require_open(member: Member) -> None:
+    match await state_of(member.company_id, member.needs_plan, member.email):
+        case "ended":
+            raise ApiError("The plan ended.", code="PLAN_ENDED", status=403)
+        case "unpaid":
+            raise _needs_plan()
+
+
+def _needs_plan() -> ApiError:
+    return ApiError("This company needs a plan.", code="COMPANY_NEEDS_PLAN", status=403)
+
+
+async def first_forms(needs_plan: bool, accepts: bool) -> int | None:
+    """How many forms a new company begins with. One that isn't free only begins if the
+    person accepted it, and if a plan can be bought now."""
+    if not needs_plan:
+        return await free_limit("forms")
+    if not accepts:
+        raise _needs_plan()
+    found = await offered()
+    if found.mode in ("off", "subscribers"):
+        raise ApiError("Plans are closed.", code="BILLING_OFF", status=403)
+    # The plan is only chosen after this
+    return min((p.limits.get("forms", 1) for p in found.plans if p.prices), default=1)
+
+
 async def history_days(member: Member) -> int | None:
     kept = await _kept(member.company_id, member.email)
     if not kept or kept.history_days is None:
@@ -163,6 +206,9 @@ async def _keep(company_id: UUID, plan: MyPlan) -> None:
             one.history_days = days
         one.plan, one.limits = plan.plan.id, plan.plan.limits
         one.checked_at = now
+        one.is_paid = plan.status != "free"
+        if one.is_paid and not one.began_at:
+            one.began_at = now
     _remember(company_id, one)
 
 
@@ -285,6 +331,8 @@ async def _describe(member: Member, found: MyPlan) -> MyPlan:
             for name in COUNTED
             if name in found.plan.limits
         }
+    if member.needs_plan:
+        found.trial_days, found.refused_trial = 0, None
     if member.role is not Role.ADMIN:
         found = found.model_copy(
             update={
@@ -323,19 +371,28 @@ async def register(company: Company, user: User, new: CompanyIn) -> None:
 async def checkout(member: Member, new: CheckoutIn) -> GoTo:
     async with system() as db:
         company = await db.get_one(Company, member.company_id)
+    state = await state_of(member.company_id, member.needs_plan, member.email)
+    paid = "new" if state == "unpaid" else "yes"
     body = {
         **new.model_dump(exclude={"browser", "screen"}),
         **_buyer(member),
         **_from(new),
         "person": str(member.company_creator),
         "document": _document(company),
-        "done_url": f"{Config.APP_URL}/plan?paid=yes",
+        "done_url": f"{Config.APP_URL}/plan?paid={paid}",
         "back_url": f"{Config.APP_URL}/plans",
         # For the email that says what was agreed, when it begins with a trial
         "app": "ARTA Gestão",
         "plan_url": f"{Config.APP_URL}/plan",
+        # Only the free company of each person can try one
+        **({"pays_now": True, "trial": False} if member.needs_plan else {}),
     }
     return GoTo(**await _billing("POST", f"/owners/{member.company_id}/checkout", body))
+
+
+async def close_checkout(company_id: UUID) -> None:
+    """Nobody can pay any more for what is about to be deleted."""
+    await _billing("POST", f"/owners/{company_id}/checkout/close")
 
 
 async def buy(member: Member, new: PackIn) -> GoTo:
@@ -406,7 +463,7 @@ async def _billing(
         logger.error(f"ARTA.Billing failed: {type(error).__name__}")
         raise Unavailable(code="PLANS_UNAVAILABLE") from None
     if response.is_success:
-        return response.json()
+        return response.json() if response.content else None
     code = _code(response)
     if code in REFUSALS:
         raise ApiError("This is not possible now.", code=code, status=REFUSALS[code])

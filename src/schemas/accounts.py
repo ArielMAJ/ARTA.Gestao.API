@@ -6,7 +6,7 @@ from pydantic import AfterValidator, BeforeValidator, EmailStr, Field
 
 from src.schemas.fields import Input, Output, text
 from src.schemas.limits import Limits
-from src.schemas.plans import Code, FromBrowser
+from src.schemas.plans import Code, FromBrowser, PlanState
 from src.schemas.visits import Visit
 from src.utils.currencies import CURRENCIES
 from src.utils.enums import Role
@@ -143,6 +143,7 @@ Color = Literal[
 
 Currency = Annotated[str, Field(max_length=3), AfterValidator(_known_currency)]
 Kind = Literal["personal", "company"]
+KINDS: tuple[Kind, ...] = ("personal", "company")
 """Only changes the words and the plan that is suggested"""
 
 
@@ -161,6 +162,8 @@ class CompanyIn(FromBrowser):
     """The one that stays when the plan allows fewer than the template has"""
     invite_code: Code | None = None
     """Of the company that invited this one"""
+    with_plan: bool = False
+    """The person knows that this one isn't free, and begins with a plan"""
 
 
 class CompanyChange(Input):
@@ -197,6 +200,10 @@ class MyCompany(Output):
     currency: str
     role: Role
     suspended: bool
+    needs_plan: bool = False
+    """It isn't the free one of who created it"""
+    plan_state: PlanState = "open"
+    """Without a plan, one that isn't free is only to look"""
 
 
 class MyInvitation(Output):
@@ -216,6 +223,8 @@ class Me(Output):
     invitations: list[MyInvitation]
     deleted_companies: list[MyCompany]
     """Of which this person is an admin, and can still bring back"""
+    free_kinds: list[Kind]
+    """What this person can still create without a plan"""
     visit: Visit | None = None
     """When it isn't the person, but who takes care of the platform"""
     limits: Limits

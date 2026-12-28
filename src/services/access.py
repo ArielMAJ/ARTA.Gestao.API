@@ -61,6 +61,8 @@ class Member:
     """Who created the company"""
     currency: str = "BRL"
     ai_daily_limit: int | None = None
+    needs_plan: bool = False
+    """It isn't the free company of who created it"""
 
     def require_everything(self) -> None:
         """To change what is of the whole company"""
@@ -134,8 +136,36 @@ async def backoffice(
 Office = Annotated[str, Depends(backoffice)]
 
 
-async def current_member(user: CurrentUser, company_id: UUID) -> Member:
-    return await member_of(company_id, user.id)
+_COMPANY = "/companies/{company_id}"
+WITHOUT_PLAN = {
+    f"POST {_COMPANY}/plan/coupon",
+    f"POST {_COMPANY}/plan/checkout",
+    f"POST {_COMPANY}/plan/portal",
+    f"POST {_COMPANY}/discard",
+    f"POST {_COMPANY}/delete",
+    f"DELETE {_COMPANY}/team/{{person_id}}",
+    f"DELETE {_COMPANY}/invitations/{{invitation_id}}",
+    f"DELETE {_COMPANY}/connections/{{connection_id}}",
+    f"DELETE {_COMPANY}/chats/{{chat_id}}",
+    f"PUT {_COMPANY}/support/tickets/{{ticket_id}}/replies/{{message_id}}",
+    f"POST {_COMPANY}/support/tickets/{{ticket_id}}/close",
+}
+"""What still changes in a company that isn't free, while it has no plan. Written one by
+one: what is new stays closed until someone thinks about it"""
+
+
+async def current_member(
+    request: Request, user: CurrentUser, company_id: UUID
+) -> Member:
+    member = await member_of(company_id, user.id)
+    what = f"{request.method} {_route_of(request)}"
+    is_change = request.method not in ("GET", "HEAD")
+    if member.needs_plan and is_change and what not in WITHOUT_PLAN:
+        # It needs what is in this file
+        from src.services.plans import require_open
+
+        await require_open(member)
+    return member
 
 
 async def member_of(company_id: UUID, person_id: int) -> Member:
@@ -159,6 +189,7 @@ async def member_of(company_id: UUID, person_id: int) -> Member:
         company_creator=company.created_by,
         currency=company.currency,
         ai_daily_limit=company.ai_daily_limit,
+        needs_plan=company.needs_plan,
     )
 
 
