@@ -207,6 +207,7 @@ async def test_going_on_with_one(office, support):
     ("answer", "status", "code"),
     [
         (404, 404, "NOT_FOUND"),
+        (409, 409, "SUPPORT_CLOSED"),
         (429, 429, "SUPPORT_LIMIT"),
         (500, 503, "SUPPORT_UNAVAILABLE"),
     ],
