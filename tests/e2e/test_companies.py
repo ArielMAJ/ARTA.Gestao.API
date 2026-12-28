@@ -1,40 +1,53 @@
-import asyncio
 from uuid import uuid4
 
+import pytest
 from sqlalchemy import select
 
 from src.database.engine import system
 from src.database.models import PlatformVisit
-from tests.conftest import new_cnpj
 
 
-async def test_company_from_the_cnpj(world, client_of):
+@pytest.mark.parametrize(
+    "tax_id", ["", "11.222.333/0001-81", "529.982.247-25", "B-12345678", "20-1234567"]
+)
+async def test_the_tax_id_is_of_any_country_and_can_repeat(world, client_of, tax_id):
+    body = {"name": "Guincho", "tax_id": f" {tax_id} ", "kind": "personal"}
+    for client in (client_of(world.add()), client_of(world.add())):
+        made = await client.post("/companies", json=body)
+        assert made.status_code == 201, made.text
+        [mine] = (await client.get("/me")).json()["companies"]
+        assert (mine["tax_id"], mine["kind"], mine["role"]) == (
+            tax_id,
+            "personal",
+            "admin",
+        )
+
+
+async def test_what_a_company_is_can_be_refused(world, client_of):
     person = client_of(world.add())
-    wrong = await person.post("/companies", json={"cnpj": "123", "name": "Guincho"})
-    assert wrong.status_code == 422
-    assert wrong.json()["error"]["code"] == "BAD_CNPJ"
-
-    cnpj = new_cnpj()
-    made = await person.post("/companies", json={"cnpj": cnpj, "name": "Guincho"})
-    assert made.json()["role"] == "admin"
-    other = client_of(world.add())
-    again = await other.post("/companies", json={"cnpj": cnpj, "name": "Outro"})
-    assert again.json()["error"]["code"] == "CNPJ_IN_USE"
-
-    me = (await person.get("/me")).json()
-    assert [company["cnpj"] for company in me["companies"]] == [cnpj]
+    for wrong in ({"tax_id": "1" * 41}, {"kind": "other"}, {"currency": "KWD"}):
+        refused = await person.post("/companies", json={"name": "Guincho", **wrong})
+        assert refused.status_code == 422, wrong
 
 
-async def test_same_cnpj_written_in_another_way(world, client_of):
-    n = new_cnpj()
-    marked = f" {n[:2]}.{n[2:5]}.{n[5:8]}/{n[8:12]}-{n[12:]} "
-    first, second = client_of(world.add()), client_of(world.add())
-    made = await first.post("/companies", json={"cnpj": n, "name": "Guincho"})
-    assert made.status_code == 201
-    for client in (first, second):
-        body = {"cnpj": marked, "name": "Outro"}
-        again = await client.post("/companies", json=body)
-        assert again.json()["error"]["code"] == "CNPJ_IN_USE"
+async def test_the_kind_and_the_tax_id_change(office):
+    name = {"name": "Guincho Teste"}
+    changed = {**name, "kind": "personal", "tax_id": "529.982.247-25"}
+    saved = (await office.admin.put(office.url, json=changed)).json()
+    assert (saved["kind"], saved["tax_id"]) == ("personal", "529.982.247-25")
+    # Without saying them, they stay, and it can be taken out
+    kept = (await office.admin.put(office.url, json=name)).json()
+    assert (kept["kind"], kept["tax_id"]) == ("personal", "529.982.247-25")
+    # Only the admins read it, also in the history
+    for client in (office.manager, office.staff):
+        [company] = (await client.get("/me")).json()["companies"]
+        assert company["tax_id"] == ""
+        assert (await client.put(office.url, json=changed)).status_code == 403
+    history = (await office.admin.get(f"{office.url}/history")).text
+    assert "•••25" in history
+    assert "529.982" not in history
+    gone = await office.admin.put(office.url, json={**name, "tax_id": ""})
+    assert gone.json()["tax_id"] == ""
 
 
 async def test_colors(office):
@@ -44,18 +57,9 @@ async def test_colors(office):
         assert changed.status_code == status, color
 
 
-async def test_same_cnpj_at_the_same_time(world, client_of):
-    cnpj = new_cnpj()
-    people = [client_of(world.add()) for _ in range(5)]
-    answers = await asyncio.gather(
-        *(p.post("/companies", json={"cnpj": cnpj, "name": "Guincho"}) for p in people)
-    )
-    assert sorted(a.status_code for a in answers) == [201, 409, 409, 409, 409]
-
-
 async def test_nothing_opens_before_confirming_the_email(world, client_of):
     person = client_of(world.add(confirmed=False))
-    body = {"cnpj": new_cnpj(), "name": "Guincho"}
+    body = {"name": "Guincho"}
     world.turn_on("emails")
     me = (await person.get("/me")).json()
     assert me["must_confirm_email"]
@@ -66,7 +70,7 @@ async def test_nothing_opens_before_confirming_the_email(world, client_of):
 async def test_without_emails_nobody_has_to_confirm(world, client_of):
     person = client_of(world.add(confirmed=False))
     assert not (await person.get("/me")).json()["must_confirm_email"]
-    made = await person.post("/companies", json={"cnpj": new_cnpj(), "name": "Guincho"})
+    made = await person.post("/companies", json={"name": "Guincho"})
     assert made.status_code == 201
     for path in ("/auth/password-reset", "/auth/email-confirmation"):
         off = await person.post(path, json={"email": "a@example.com"})
@@ -127,13 +131,12 @@ async def test_who_takes_care_of_whom(world, office):
     assert (await office.staff.get(f"{office.url}/services")).status_code == 404
 
 
-async def test_only_an_admin_deletes_and_writes_the_cnpj_again(office):
-    [company] = (await office.admin.get("/me")).json()["companies"]
+async def test_only_an_admin_deletes_and_writes_its_name_again(office):
     path = f"{office.url}/delete"
-    right = {"cnpj": company["cnpj"]}
+    right = {"name": " guincho  TESTE "}
     assert (await office.manager.post(path, json=right)).status_code == 403
-    other = await office.admin.post(path, json={"cnpj": new_cnpj()})
-    assert other.json()["error"]["code"] == "OTHER_CNPJ"
+    other = await office.admin.post(path, json={"name": "Guincho"})
+    assert other.json()["error"]["code"] == "OTHER_NAME"
     await office.service()
     assert (await office.admin.post(path, json=right)).status_code == 204
     assert (await office.admin.get(f"{office.url}/services")).status_code == 404
@@ -154,10 +157,8 @@ async def test_only_an_admin_deletes_and_writes_the_cnpj_again(office):
     assert (await office.admin.post(erase, json=right)).status_code == 404
     await office.admin.post(path, json=right)
     assert (await office.manager.post(erase, json=right)).status_code == 404
-    again = {**right, "name": "Outra vez"}
-    assert (await office.manager.post("/companies", json=again)).status_code == 201
-    taken = await office.admin.post(back)
-    assert taken.json()["error"]["code"] == "CNPJ_IN_USE"
+    other = await office.admin.post(erase, json={"name": "Outro"})
+    assert other.json()["error"]["code"] == "OTHER_NAME"
     assert (await office.admin.post(erase, json=right)).status_code == 204
     assert (await office.admin.get("/me")).json()["deleted_companies"] == []
 

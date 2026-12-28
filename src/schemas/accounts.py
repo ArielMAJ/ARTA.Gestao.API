@@ -8,18 +8,16 @@ from src.schemas.fields import Input, Output, text
 from src.schemas.limits import Limits
 from src.schemas.plans import Code
 from src.schemas.visits import Visit
-from src.utils import cnpj
+from src.utils.currencies import CURRENCIES
 from src.utils.enums import Role
 
 
-def _valid_cnpj(value: str) -> str:
-    cleaned = cnpj.clean(value)
-    if not cnpj.is_valid(cleaned):
-        raise ValueError("BAD_CNPJ")
-    return cleaned
+def _known_currency(value: str) -> str:
+    if value not in CURRENCIES:
+        raise ValueError("BAD_CURRENCY")
+    return value
 
 
-Cnpj = Annotated[str, Field(max_length=30), AfterValidator(_valid_cnpj)]
 Email = Annotated[
     EmailStr,
     BeforeValidator(lambda v: v.strip().lower() if isinstance(v, str) else v),
@@ -143,15 +141,15 @@ Color = Literal[
 """The app has the same ones, with what each one looks like"""
 
 
-Currency = Literal[
-    *("BRL", "USD", "EUR", "GBP", "CAD"),
-    *("ARS", "BOB", "CLP", "COP", "MXN"),
-    *("PEN", "PYG", "UYU", "AOA", "MZN"),
-]
+Currency = Annotated[str, Field(max_length=3), AfterValidator(_known_currency)]
+Kind = Literal["personal", "company"]
+"""Only changes the words and the plan that is suggested"""
 
 
 class CompanyIn(Input):
-    cnpj: Cnpj
+    kind: Kind = "company"
+    tax_id: text(40) = ""
+    """Of any country, as it was written. It can be the same of another one"""
     name: text(120, 2)
     phone: text(30) = ""
     city: text(80) = ""
@@ -174,15 +172,24 @@ class CompanyChange(Input):
     """Empty to keep the one that it has"""
 
 
-class CompanyDeletion(Input):
-    """Written again, so that nobody deletes it by accident."""
+class CompanyDetails(CompanyChange):
+    """With what the AI neither reads nor changes. Empty (null) keeps what it has."""
 
-    cnpj: Cnpj
+    kind: Kind | None = None
+    tax_id: text(40) | None = None
+
+
+class CompanyDeletion(Input):
+    """Its name written again, so that nobody deletes it by accident."""
+
+    name: text(120, 1)
 
 
 class MyCompany(Output):
     id: UUID
-    cnpj: str
+    kind: str
+    tax_id: str
+    """Empty for who isn't an admin, as it can be the one of a person"""
     name: str
     phone: str
     city: str
@@ -272,7 +279,10 @@ class FeatureOut(RulesIn):
 
 class AdminCompany(Output):
     id: UUID
+    kind: str
+    tax_id: str
     cnpj: str
+    """The old name of `tax_id`, until the backoffice uses the new one"""
     name: str
     currency: str
     people: int

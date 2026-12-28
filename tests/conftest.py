@@ -5,7 +5,6 @@ import json
 import os
 from collections.abc import Callable
 from itertools import count
-from uuid import uuid4
 
 os.environ |= {
     "ENVIRONMENT": "TEST",
@@ -219,14 +218,6 @@ async def client_of(app, world) -> Callable[[dict | None], Client]:
     return make
 
 
-def new_cnpj() -> str:
-    from src.utils.cnpj import _check_digit
-
-    base = f"{uuid4().int % 10**12:012d}"
-    first = _check_digit(base)
-    return base + first + _check_digit(base + first)
-
-
 class Office:
     """A company, with one person of each role."""
 
@@ -270,9 +261,7 @@ def make_office(world, client_of):
             "staff": world.add("Keila Ajuda"),
         }
         admin, manager, staff = (client_of(person) for person in people.values())
-        response = await admin.post(
-            "/companies", json={"cnpj": new_cnpj(), "name": "Guincho Teste"}
-        )
+        response = await admin.post("/companies", json={"name": "Guincho Teste"})
         assert response.status_code == 201, response.text
         office = Office(response.json()["id"], admin, manager, staff, people)
         forms = (await admin.get(f"{office.url}/forms")).json()
