@@ -22,6 +22,7 @@ LIMITS: dict[str, tuple[int, int]] = {
     # From one address. Generous, as a whole company can share one
     "address": (600, MINUTE),
     "account": (300, MINUTE),
+    "wrong-key": (60, MINUTE),
     "change": (120, MINUTE),
     "login": (10, 15 * MINUTE),
     "login-address": (100, 15 * MINUTE),

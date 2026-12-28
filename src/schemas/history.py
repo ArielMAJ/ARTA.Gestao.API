@@ -34,6 +34,8 @@ class Action(StrEnum):
     LOGGED_IN = "logged_in"
     SHARED = "shared"
     EXPORTED = "exported"
+    VISITED = "visited"
+    """Who takes care of the platform opened the app as this person"""
 
 
 class EventOut(Output):
@@ -48,6 +50,8 @@ class EventOut(Output):
     source: str
     created_at: datetime
     can_restore: bool = False
+    by_support: bool = False
+    """It was who takes care of the platform, in the name of the person"""
 
 
 class HistoryPage(Output):

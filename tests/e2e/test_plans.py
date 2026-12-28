@@ -11,7 +11,6 @@ from src.config.env import Config
 from src.database.engine import system, tenant
 from src.database.models import Partner
 from src.services import arta, plans
-from tests.conftest import new_cnpj
 from tests.e2e.test_forms import HOUSE
 from tests.e2e.test_mcp import call, key_of
 
@@ -273,7 +272,7 @@ async def test_without_an_answer_the_limits_go_on_as_they_were(billing, office):
 
 async def test_a_new_company_begins_with_one_type(billing, world, client_of):
     dora = client_of(world.add("Dora"))
-    new = {"cnpj": new_cnpj(), "name": "Nova", "first_form": "Táxi"}
+    new = {"tax_id": "11.222.333/0001-81", "name": "Nova", "first_form": "Táxi"}
     made = await dora.post("/companies", json={**new, "invite_code": " ana-7 "})
     assert made.status_code == 201, made.text
     company = f"/companies/{made.json()['id']}"
@@ -282,10 +281,10 @@ async def test_a_new_company_begins_with_one_type(billing, world, client_of):
     assert len(found) == 3
     [(_, path, body)] = [one for one in billing.asked if one[0] == "PUT"]
     assert path == f"/owners/{made.json()['id']}"
-    assert (body["code"], body["document"]) == ("ANA-7", new["cnpj"])
+    assert (body["code"], body["document"]) == ("ANA-7", "11222333000181")
     # It is created also when the plans don't answer
     billing.is_down = True
-    other = {"cnpj": new_cnpj(), "name": "Outra"}
+    other = {"name": "Outra"}
     assert (await dora.post("/companies", json=other)).status_code == 201
 
 

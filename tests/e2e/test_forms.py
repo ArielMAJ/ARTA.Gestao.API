@@ -157,10 +157,9 @@ async def test_forms_of_other_companies(make_office):
 
 
 async def test_begins_with_the_chosen_template(world, client_of):
-    from tests.conftest import new_cnpj
 
     person = client_of(world.add())
-    body = {"cnpj": new_cnpj(), "name": "Consertos", "template": "general"}
+    body = {"name": "Consertos", "template": "general"}
     company = (await person.post("/companies", json=body)).json()
     forms = (await person.get(f"/companies/{company['id']}/forms")).json()
     assert [form["name"] for form in forms] == ["Serviço"]

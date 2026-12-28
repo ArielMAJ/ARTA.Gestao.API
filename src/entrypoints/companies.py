@@ -3,8 +3,8 @@ from uuid import UUID
 from fastapi import APIRouter, Depends
 
 from src.schemas.accounts import (
-    CompanyChange,
     CompanyDeletion,
+    CompanyDetails,
     CompanyIn,
     InvitationIn,
     Me,
@@ -47,13 +47,13 @@ async def create_company(user: CurrentUser, new: CompanyIn) -> MyCompany:
 
 
 @router.put("/companies/{company_id}", dependencies=changes)
-async def change_company(member: CompanyAdmin, new: CompanyChange) -> MyCompany:
+async def change_company(member: CompanyAdmin, new: CompanyDetails) -> MyCompany:
     return await companies.change(member, new)
 
 
 @router.post("/companies/{company_id}/delete", status_code=204, dependencies=changes)
 async def delete_company(member: CompanyAdmin, confirmation: CompanyDeletion) -> None:
-    await companies.remove(member, confirmation.cnpj)
+    await companies.remove(member, confirmation.name)
 
 
 @router.post("/companies/{company_id}/restore", dependencies=changes)
@@ -66,7 +66,7 @@ async def erase_company(
     user: CurrentUser, company_id: UUID, confirmation: CompanyDeletion
 ) -> None:
     """One that was already deleted, for good."""
-    await companies.erase(user, company_id, confirmation.cnpj)
+    await companies.erase(user, company_id, confirmation.name)
 
 
 @router.get("/companies/{company_id}/team")
