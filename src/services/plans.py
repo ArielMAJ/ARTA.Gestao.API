@@ -300,6 +300,9 @@ async def checkout(member: Member, new: CheckoutIn) -> GoTo:
         "document": company.cnpj,
         "done_url": f"{Config.APP_URL}/plan?paid=yes",
         "back_url": f"{Config.APP_URL}/plans",
+        # For the email that says what was agreed, when it begins with a trial
+        "app": "ARTA Gestão",
+        "plan_url": f"{Config.APP_URL}/plan",
     }
     return GoTo(**await _billing("POST", f"/owners/{member.company_id}/checkout", body))
 
