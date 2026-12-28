@@ -44,7 +44,7 @@ make run
 | MCP | Claude, Gemini and other assistants use the data of the company, with what the person allows |
 | Support | People open tickets by hand or by the assistant, and follow them. ARTA.Support takes them to Jira |
 | Plans | Each company has a plan, which is paid through ARTA.Billing and says how much it can have of each thing |
-| Platform | Its admins turn features on and off, and choose the credits and the limits of the AI |
+| Platform | ARTA.Backoffice takes care of the companies and of the limits of the AI, with a key of its own |
 
 ## Settings
 

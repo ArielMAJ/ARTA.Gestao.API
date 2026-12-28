@@ -79,7 +79,8 @@ about new accounts. They aren't kept here.
 ### What the backoffice does here
 
 Who takes care of the platform works in ARTA.Backoffice, which asks `/admin/*` with a key that no app has. Only the
-SHA-256 of the key is here (`ADMIN_KEYS_SHA256`), and without one these addresses don't exist for it. `X-BY` says which
+SHA-256 of the key is here (`ADMIN_KEYS_SHA256`), and without it these addresses don't exist. No login opens them. The
+features and the credits aren't here either: the backoffice asks ARTA.Flags and ARTA.Credits for them. `X-BY` says which
 ARTA account it was.
 
 It can also open the app as one of its users, to see what they see. ARTA.SSO decides who can, asks for a reason and ends
@@ -232,8 +233,8 @@ sequenceDiagram
 
 - `gestao_tenant` doesn't own the tables, so the rules also hold for a query that forgets the company.
 - The foreign keys carry the company too: a service can't point to a customer of another one.
-- Who takes care of the platform can look at any company. It only works for reading, and each day of a visit is written
-  in `platform_visits`, for who takes care of the platform.
+- No login opens a company where the person isn't. Who takes care of the platform sees one as one of its users (above).
+  `platform_visits` is from before that: nothing is written in it anymore.
 
 ## 3. Forms and prices
 
@@ -274,7 +275,7 @@ erDiagram
     drafts |o--o| chat_messages : "what the answer prepared"
     companies ||--o{ ai_calls : "tokens, cost, time"
     companies ||--o{ events : "who did what"
-    companies ||--o{ platform_visits : "looked at by"
+    companies ||--o{ platform_visits : "looked at by, until the backoffice"
 ```
 
 The photos and the audios aren't kept: only what was read in them.

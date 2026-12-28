@@ -37,7 +37,7 @@ def _database_url() -> URL:
 
 class Config:
     ENVIRONMENT = _text("ENVIRONMENT", "DEV")
-    VERSION = "0.31.0"
+    VERSION = "0.32.0"
 
     HOST = _text("APPLICATION_HOST", "127.0.0.1")
     PORT = int(_text("APPLICATION_PORT", "3000"))
@@ -108,8 +108,6 @@ class Config:
     OWNER_EMAIL = _text("OWNER_EMAIL")
     SUPPORT_URL = _text("SUPPORT_URL")
 
-    # Ids of the SSO accounts that take care of the whole platform
-    ADMIN_USER_IDS = _list("ADMIN_USER_IDS")
     # SHA-256 of the keys of ARTA.Backoffice.API. Never the keys
     ADMIN_KEYS_SHA256 = _list("ADMIN_KEYS_SHA256")
 

@@ -40,7 +40,7 @@ def turned_on(world):
     world.turn_on("ai-assistant")
 
 
-async def test_photo_to_service_and_how_right_it_was(world, office, client_of):
+async def test_photo_to_service_and_how_right_it_was(world, office, backoffice):
     world.will_say({"records": [SERVICE]})
     read = await tell(office.staff, office)
     [draft] = read["drafts"]
@@ -61,7 +61,7 @@ async def test_photo_to_service_and_how_right_it_was(world, office, client_of):
     assert saved.json()["source"] == "capture"
     assert saved.json()["total"] == "1250.00"
 
-    quality = await client_of(world.add(id=1)).get("/admin/ai")
+    quality = await backoffice.get("/admin/ai")
     fields = {field["name"]: field for field in quality.json()["fields"]}
     assert fields["protocol"]["corrected"] >= 1
     assert fields["km"]["corrected"] == 0
@@ -154,10 +154,9 @@ async def test_a_tool_cut_in_the_middle_is_not_called(world, office):
     assert (answer["text"], answer["used"]) == ("Nenhum.", [])
 
 
-async def test_limit_of_the_company(world, office, client_of):
-    admin = client_of(world.add(id=1))
+async def test_limit_of_the_company(world, office, backoffice):
     limits = {"suspended": False, "ai_daily_limit": 1}
-    await admin.put(f"/admin/companies/{office.id}", json=limits)
+    await backoffice.put(f"/admin/companies/{office.id}", json=limits)
     world.will_say({"records": [SERVICE]})
     assert (await tell(office.admin, office))["state"] == "done"
     # It is of the company, not of the person

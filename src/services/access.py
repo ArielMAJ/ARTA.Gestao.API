@@ -14,7 +14,7 @@ from sqlalchemy.sql import func
 
 from src.config.env import Config
 from src.database.engine import system
-from src.database.models import Company, Event, Membership, Person, PlatformVisit
+from src.database.models import Company, Event, Membership, Person
 from src.exceptions.errors import ApiError, Forbidden, NotFound, NotLoggedIn
 from src.schemas.visits import Visit
 from src.services import features, sso, visits
@@ -42,7 +42,6 @@ class User:
     id: int
     name: str
     email: str
-    is_admin: bool
     must_confirm_email: bool
     """Until then nothing opens, while the emails are on"""
     visit: Visit | None = None
@@ -62,10 +61,6 @@ class Member:
     """Who created the company"""
     currency: str = "BRL"
     ai_daily_limit: int | None = None
-
-    @property
-    def can_write(self) -> bool:
-        return self.role is not Role.PLATFORM
 
     def require_everything(self) -> None:
         """To change what is of the whole company"""
@@ -93,7 +88,6 @@ async def current_user(
         id=account.id,
         name=account.name,
         email=account.email,
-        is_admin=not account.visit and str(account.id) in Config.ADMIN_USER_IDS,
         must_confirm_email=not confirmed,
         visit=account.visit,
     )
@@ -120,27 +114,15 @@ async def confirmed_user(user: AnyUser) -> User:
 CurrentUser = Annotated[User, Depends(confirmed_user)]
 
 
-async def admin_user(user: CurrentUser) -> User:
-    if not user.is_admin:
-        # The same as for an address that doesn't exist
-        raise NotFound()
-    return user
-
-
-Admin = Annotated[User, Depends(admin_user)]
-
-
 async def backoffice(
     request: Request,
-    language: Language,
-    authorization: Authorization = "",
     key: Annotated[str, Header(alias="API-KEY", max_length=200)] = "",
     by: Annotated[str, Header(alias="X-BY", pattern=r"^[A-Za-z0-9:-]{0,60}$")] = "",
 ) -> str:
-    """Who is changing something. ARTA.Backoffice.API has a key that no app has."""
+    """Who is changing something. Only ARTA.Backoffice.API has a key, and no login opens
+    this. For the others, it is the same as an address that doesn't exist."""
     if not key:
-        user = await current_user(request, language, authorization)
-        return f"person:{(await admin_user(await confirmed_user(user))).id}"
+        raise NotFound()
     given = hashlib.sha256(key.encode()).hexdigest()
     # Always all of them, so the time it takes says nothing
     if not any([compare_digest(given, one) for one in Config.ADMIN_KEYS_SHA256]):
@@ -152,38 +134,18 @@ async def backoffice(
 Office = Annotated[str, Depends(backoffice)]
 
 
-async def current_member(
-    user: CurrentUser, company_id: UUID, request: Request
-) -> Member:
-    member = await member_of(
-        company_id, user.id, visitor=user if user.is_admin else None
-    )
-    if not member.can_write and request.method != "GET":
-        raise Forbidden()
-    return member
+async def current_member(user: CurrentUser, company_id: UUID) -> Member:
+    return await member_of(company_id, user.id)
 
 
-async def member_of(
-    company_id: UUID, person_id: int, visitor: User | None = None
-) -> Member:
-    """`visitor` takes care of the platform, and can look at the company of others."""
+async def member_of(company_id: UUID, person_id: int) -> Member:
     async with system() as db:
         company = await db.get(Company, company_id)
         membership = await db.get(Membership, (company_id, person_id))
         person = await db.get(Person, person_id)
-        if not company or company.deleted_at or not person:
+        if not company or company.deleted_at or not person or not membership:
             raise NotFound()
-        if not (membership or visitor):
-            raise NotFound()
-        if not membership:
-            await db.execute(
-                insert(PlatformVisit)
-                .values(
-                    company_id=company_id, person_id=person_id, day=func.current_date()
-                )
-                .on_conflict_do_nothing()
-            )
-    if company.suspended_at and membership:
+    if company.suspended_at:
         raise ApiError(
             "This company is suspended.", code="COMPANY_SUSPENDED", status=403
         )
@@ -193,7 +155,7 @@ async def member_of(
         email=person.email,
         company_id=company.id,
         company_name=company.name,
-        role=Role(membership.role) if membership else Role.PLATFORM,
+        role=Role(membership.role),
         company_creator=company.created_by,
         currency=company.currency,
         ai_daily_limit=company.ai_daily_limit,
@@ -213,8 +175,8 @@ FullMember = Annotated[Member, Depends(full_member)]
 
 
 async def company_admin(member: CurrentMember) -> Member:
-    """The settings are only for them. Who takes care of the platform can look."""
-    if member.role not in (Role.ADMIN, Role.PLATFORM):
+    """The settings are only for them."""
+    if member.role is not Role.ADMIN:
         raise Forbidden()
     return member
 

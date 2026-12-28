@@ -8,9 +8,6 @@ class Role(StrEnum):
     """Every service, expense, partner and report"""
     STAFF = "staff"
     """What they wrote, and the services that were shared with them"""
-    PLATFORM = "platform"
-    """Who takes care of the platform and isn't in the company. Sees all, changes
-    nothing, and each visit is written down"""
 
     @property
     def sees_everything(self) -> bool:
