@@ -20,7 +20,7 @@ from src.services import plans
 from src.services.access import Member
 from src.services.visits import BY_SUPPORT, is_visit
 from src.utils import cursor
-from src.utils.enums import Role, Source
+from src.utils.enums import Source
 
 PAGE = 50
 ORDER = (Event.created_at, Event.id)
@@ -81,19 +81,17 @@ def record(
     source: Source = Source.MANUAL,
     **details: Any,
 ) -> None:
-    # Who takes care of the platform isn't of the company. Its visits are kept apart
-    if member.role is not Role.PLATFORM:
-        write(
-            db,
-            member.company_id,
-            member.person_id,
-            module,
-            action,
-            target_id,
-            target,
-            source,
-            **details,
-        )
+    write(
+        db,
+        member.company_id,
+        member.person_id,
+        module,
+        action,
+        target_id,
+        target,
+        source,
+        **details,
+    )
 
 
 def write(
@@ -171,9 +169,7 @@ async def events(
         away = await _away(db, items)
         for item in items:
             item.can_restore = (
-                member.can_write
-                and item.action is Action.DELETED
-                and (item.module, item.target_id) in away
+                item.action is Action.DELETED and (item.module, item.target_id) in away
             )
         following = (
             cursor.make(items[-1].created_at, items[-1].id) if has_more else None

@@ -210,7 +210,6 @@ class Me(Output):
     id: int
     name: str
     email: str
-    is_admin: bool
     must_confirm_email: bool
     features: list[str]
     companies: list[MyCompany]
@@ -257,24 +256,6 @@ class TeamOut(Output):
 
 class RoleIn(Input):
     role: Literal[Role.ADMIN, Role.MANAGER, Role.STAFF]
-
-
-class RulesIn(Input):
-    """Who has a feature. The same words of ARTA.Flags."""
-
-    enabled: bool
-    rollout: Literal["everyone", "percentage", "users"] = "everyone"
-    percentage: Annotated[int, Field(ge=0, le=100)] = 0
-    users: Annotated[list[Email], Field(max_length=500)] = []
-    excluded_users: Annotated[list[Email], Field(max_length=500)] = []
-
-
-class FeatureOut(RulesIn):
-    key: str
-    needs: str | None
-    """Another feature that this one can't work without"""
-    changed_by: str | None
-    changed_at: datetime | None
 
 
 class AdminCompany(Output):

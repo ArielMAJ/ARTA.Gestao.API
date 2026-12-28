@@ -1,6 +1,7 @@
 """Tests need Postgres and use its `gestao_test` database: `make test-database check`.
 The ARTA services are played by the fakes here, which answer what the real ones do."""
 
+import hashlib
 import json
 import os
 from collections.abc import Callable
@@ -22,7 +23,6 @@ os.environ |= {
     "AI_GATEWAY_API_KEY": "k",
     "PUBLIC_URL": "http://localhost:3000",
     "APP_URL": "http://localhost:5173",
-    "ADMIN_USER_IDS": "1",
 }
 
 import httpx
@@ -32,6 +32,7 @@ from sqlalchemy import text
 from src.ai import models
 from src.ai.prompts import TITLE
 from src.app import get_app
+from src.config.env import Config
 from src.database.engine import engine
 from src.services import access, arta, arta_login, features
 from src.utils import rate_limits
@@ -216,6 +217,19 @@ async def client_of(app, world) -> Callable[[dict | None], Client]:
         )
 
     return make
+
+
+BACKOFFICE_KEY = "a-key-of-the-backoffice"
+
+
+@pytest.fixture
+def backoffice(client_of, monkeypatch) -> Client:
+    """ARTA.Backoffice.API, which has a key and no login."""
+    digest = hashlib.sha256(BACKOFFICE_KEY.encode()).hexdigest()
+    monkeypatch.setattr(Config, "ADMIN_KEYS_SHA256", ["0" * 64, digest])
+    client = client_of(None)
+    client.headers.update({"API-KEY": BACKOFFICE_KEY, "X-BY": "arta:7"})
+    return client
 
 
 class Office:

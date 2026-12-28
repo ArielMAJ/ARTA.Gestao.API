@@ -109,7 +109,9 @@ class Invitation(Base, WithId):
 
 
 class PlatformVisit(Base):
-    """Someone who takes care of the platform looked at a company that isn't theirs."""
+    """Who took care of the platform looked at a company, when their own login opened
+    them all. Now the visits come from the backoffice, and are in the history of the
+    company. Nothing is written here anymore, and what there is stays as a record."""
 
     __tablename__ = "platform_visits"
 

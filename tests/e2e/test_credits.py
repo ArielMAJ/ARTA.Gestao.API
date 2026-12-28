@@ -189,53 +189,6 @@ async def test_what_the_company_sees(office, credits, make_office):
     assert (await other.admin.get(f"{office.url}/credits")).status_code == 404
 
 
-async def test_only_who_takes_care_of_the_platform_changes_them(
-    world, office, credits, client_of
-):
-    company = f"/admin/companies/{office.id}/credits"
-    for method, path, body in (
-        ("GET", "/admin/credits", None),
-        ("PUT", "/admin/credits", RULES),
-        ("GET", company, None),
-        ("POST", company, {"amount": 1000}),
-        ("PUT", company, {"unlimited": True}),
-    ):
-        answer = await office.admin.request(method, path, json=body)
-        assert answer.status_code == 404
-    assert not credits.asked
-
-    root = client_of(world.add(id=1))
-    rules = (await root.get("/admin/credits")).json()
-    assert rules["used_today"] == 7
-    assert rules["rules"]["prices"]["audio"] == 1
-    new = {**RULES, "allowance": 5}
-    changed = (await root.put("/admin/credits", json=new)).json()
-    assert changed["rules"]["allowance"] == 5
-    assert credits.asked[-1][2]["changed_by"] == "1"
-
-    given = (await root.post(company, json={"amount": 50})).json()
-    assert given["history"][0]["action"] == "photo"
-    gift = {"amount": 50, "given_by": "1"}
-    assert ("POST", f"/owners/{office.id}/gifts", gift) in credits.asked
-    await root.put(company, json={"allowance": 20, "daily_limit": 40})
-    own = {"allowance": 20, "daily_limit": 40, "unlimited": False, "changed_by": "1"}
-    assert ("PUT", f"/owners/{office.id}/rules", own) in credits.asked
-    [listed] = (await root.get("/admin/companies?search=Guincho%20Teste")).json()[:1]
-    assert listed["credits"] == 12
-    credits.refuse["search"] = (500, {})
-    [listed] = (await root.get("/admin/companies")).json()[:1]
-    assert listed["credits"] is None
-
-
-async def test_taking_more_than_there_is(world, office, credits, client_of):
-    credits.refuse["gifts"] = (409, {"detail": "no"})
-    root = client_of(world.add(id=1))
-    answer = await root.post(
-        f"/admin/companies/{office.id}/credits", json={"amount": -99}
-    )
-    assert answer.json()["error"]["code"] == "CREDITS_BELOW_ZERO"
-
-
 async def test_giving_back_does_not_let_anyone_try_for_ever(
     world, office, credits, monkeypatch
 ):
@@ -255,23 +208,24 @@ METERED = {
 }
 
 
-async def test_in_money_the_company_sees_no_formula(
-    world, office, credits, client_of, monkeypatch
-):
+async def test_in_money_the_company_sees_no_formula(office, credits, monkeypatch):
     monkeypatch.setitem(HAS, "currency", "BRL")
     monkeypatch.setitem(RULES, "metered", METERED)
     seen = (await office.admin.get(f"{office.url}/credits")).json()
     assert seen["currency"] == "BRL"
     assert "metered" not in seen and "rate" not in json.dumps(seen)
-    general = client_of(world.add("Geral", id=1))
-    rules = (await general.get("/admin/credits")).json()["rules"]
-    assert rules["metered"] == METERED
-    # Who doesn't send it doesn't turn it off
-    await general.put("/admin/credits", json={**rules, "metered": None})
-    assert "metered" not in credits.asked[-1][2]
-    new = {**METERED, "times": 8}
-    await general.put("/admin/credits", json={**rules, "metered": new})
-    assert credits.asked[-1][2]["metered"]["times"] == 8
+
+
+async def test_the_backoffice_sees_how_much_each_company_has(
+    office, credits, backoffice
+):
+    path = "/admin/companies?search=Guincho%20Teste"
+    [listed] = (await backoffice.get(path)).json()[:1]
+    assert listed["credits"] == 12
+    # The list also opens without them
+    credits.refuse["search"] = (500, {})
+    [listed] = (await backoffice.get(path)).json()[:1]
+    assert listed["credits"] is None
 
 
 async def test_what_is_sent_together_is_read_together(world, office, credits):
@@ -402,8 +356,8 @@ async def test_the_company_chooses_if_it_uses_credits(
     world.turn_on("plans")
     for client in (office.staff, office.manager):
         assert (await client.put(path, json=new)).status_code == 403
-    root = client_of(world.add(id=1))
-    assert (await root.put(path, json=new)).status_code == 403
+    first = client_of(world.add(id=1))
+    assert (await first.put(path, json=new)).status_code == 404
     other = await make_office()
     assert (await other.admin.put(path, json=new)).status_code == 404
     for wrong in ({}, {"enabled": True, "monthly_limit": -1}, {**new, "more": 1}):
@@ -413,17 +367,3 @@ async def test_the_company_chooses_if_it_uses_credits(
     by = str(office.people["admin"]["id"])
     sent = {**new, "changed_by": by}
     assert ("PUT", f"/owners/{office.id}/spending", sent) in credits.asked
-
-
-async def test_who_does_not_know_the_session_does_not_turn_it_off(
-    world, office, credits, client_of
-):
-    root = client_of(world.add(id=1))
-    company = f"/admin/companies/{office.id}/credits"
-    for path, body in (("/admin/credits", RULES), (company, {"allowance": 5})):
-        await root.put(path, json=body)
-        sent = [one[2] for one in credits.asked if one[0] == "PUT"]
-        assert "session_allowance" not in sent[-1]
-        await root.put(path, json={**body, "session_allowance": 3})
-        sent = [one[2] for one in credits.asked if one[0] == "PUT"]
-        assert sent[-1]["session_allowance"] == 3

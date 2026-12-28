@@ -1,26 +1,13 @@
 """What ARTA.Backoffice.API asks, with its own key."""
 
-import hashlib
 from uuid import uuid4
 
-import pytest
 from sqlalchemy import select
 
-from src.config.env import Config
 from src.database.engine import system
 from src.database.models import PlatformLimits
 from src.services import limits
-
-KEY = "a-key-of-the-backoffice"
-
-
-@pytest.fixture
-def backoffice(client_of, monkeypatch):
-    digest = hashlib.sha256(KEY.encode()).hexdigest()
-    monkeypatch.setattr(Config, "ADMIN_KEYS_SHA256", ["0" * 64, digest])
-    client = client_of(None)
-    client.headers.update({"API-KEY": KEY, "X-BY": "arta:7"})
-    return client
+from tests.conftest import BACKOFFICE_KEY
 
 
 async def test_the_key_opens_what_is_of_the_platform(backoffice, office):
@@ -67,9 +54,48 @@ async def test_a_wrong_key_opens_nothing(backoffice, office, client_of, world):
     office.admin.headers["API-KEY"] = "wrong"
     assert (await office.admin.get("/admin/totals")).status_code == 404
     # And the key isn't the login of anyone
-    backoffice.headers["API-KEY"] = KEY
+    backoffice.headers["API-KEY"] = BACKOFFICE_KEY
     assert (await backoffice.get("/me")).status_code == 401
     assert (await backoffice.get(f"{office.url}/services")).status_code == 401
+
+
+async def test_no_login_takes_care_of_the_platform(app, office, client_of, world):
+    """Not even the first account, which did before the backoffice."""
+    first = client_of(world.add("Ada", id=1))
+    assert "is_admin" not in (await first.get("/me")).json()
+    names = {"company_id": office.id, "person_id": 1}
+    tried = 0
+    for path, methods in app.openapi()["paths"].items():
+        if not path.startswith("/admin"):
+            continue
+        for method in methods:
+            for who in (first, office.admin, client_of(None)):
+                refused = await who.request(method, path.format(**names), json={})
+                assert refused.status_code == 404, (method, path)
+                tried += 1
+    assert tried == 3 * 8
+    # Nor sees the companies where it isn't
+    for path in ("", "/services", "/team", "/settings", "/history", "/credits"):
+        seen = await first.get(office.url + path)
+        assert seen.status_code in (404, 405), path
+
+
+async def test_what_other_services_have_is_not_here(backoffice, office):
+    """The features and the credits, which the backoffice asks them for."""
+    for path in ("features", "credits", f"companies/{office.id}/credits"):
+        assert (await backoffice.get(f"/admin/{path}")).status_code == 404
+
+
+async def test_a_suspended_company_is_closed(backoffice, office):
+    path = f"/admin/companies/{office.id}"
+    suspend = {"suspended": True, "ai_daily_limit": 5}
+    await backoffice.put(path, json=suspend)
+    closed = await office.admin.get(f"{office.url}/services")
+    assert closed.json()["error"]["code"] == "COMPANY_SUSPENDED"
+    await backoffice.put(path, json={**suspend, "suspended": False})
+    assert (await office.admin.get(f"{office.url}/services")).status_code == 200
+    missing = await backoffice.put(f"/admin/companies/{uuid4()}", json=suspend)
+    assert missing.status_code == 404
 
 
 async def test_who_changed_the_limits_is_kept(backoffice):

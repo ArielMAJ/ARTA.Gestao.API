@@ -84,8 +84,6 @@ def visible_expenses(member: Member) -> ColumnElement[bool]:
 
 def _can_edit(member: Member, created_by: int) -> bool:
     """What was only shared with someone is to look at."""
-    if not member.can_write:
-        return False
     return member.role.sees_everything or created_by == member.person_id
 
 

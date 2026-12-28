@@ -37,7 +37,7 @@ def _database_url() -> URL:
 
 class Config:
     ENVIRONMENT = _text("ENVIRONMENT", "DEV")
-    VERSION = "0.31.0"
+    VERSION = "0.32.0"
 
     HOST = _text("APPLICATION_HOST", "127.0.0.1")
     PORT = int(_text("APPLICATION_PORT", "3000"))
@@ -83,6 +83,8 @@ class Config:
     FLAGS_URL = _text("ARTA_FLAGS_URL").rstrip("/")
     FLAGS_API_KEY = _text("ARTA_FLAGS_API_KEY")
     FLAGS_BYPASS_SECRET = _text("ARTA_FLAGS_BYPASS_SECRET")
+    # How long the answers are remembered. The browser tests don't wait for it
+    FLAGS_REMEMBER_SECONDS = int(_text("ARTA_FLAGS_REMEMBER_SECONDS", "15"))
     NOTIFICATIONS_URL = _text("NOTIFICATIONS_URL").rstrip("/")
     NOTIFICATIONS_API_KEY = _text("NOTIFICATIONS_API_KEY")
     NOTIFICATIONS_BYPASS_SECRET = _text("NOTIFICATIONS_BYPASS_SECRET")
@@ -106,8 +108,6 @@ class Config:
     OWNER_EMAIL = _text("OWNER_EMAIL")
     SUPPORT_URL = _text("SUPPORT_URL")
 
-    # Ids of the SSO accounts that take care of the whole platform
-    ADMIN_USER_IDS = _list("ADMIN_USER_IDS")
     # SHA-256 of the keys of ARTA.Backoffice.API. Never the keys
     ADMIN_KEYS_SHA256 = _list("ADMIN_KEYS_SHA256")
 

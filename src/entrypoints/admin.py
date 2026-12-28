@@ -1,4 +1,4 @@
-"""For who takes care of the whole platform."""
+"""Only for ARTA.Backoffice.API, where who takes care of the platform works."""
 
 from typing import Annotated
 from uuid import UUID
@@ -9,13 +9,11 @@ from src.schemas.accounts import (
     AdminCompany,
     AdminCompanyChange,
     CompanyOfPerson,
-    FeatureOut,
-    RulesIn,
     WholeCompany,
 )
 from src.schemas.limits import Limits
-from src.services import admin, features, limits
-from src.services.access import Admin, Office
+from src.services import admin, limits
+from src.services.access import Office
 from src.utils.pages import Offset
 
 router = APIRouter(prefix="/admin", tags=["Admin"])
@@ -65,18 +63,3 @@ async def get_limits(_: Office) -> Limits:
 @router.put("/limits")
 async def change_limits(by: Office, new: Limits) -> Limits:
     return await limits.change(new, by)
-
-
-@router.get("/features")
-async def get_features(_: Admin) -> list[FeatureOut]:
-    return await features.rules()
-
-
-@router.put("/features/{key}")
-async def change_feature(user: Admin, key: str, new: RulesIn) -> FeatureOut:
-    return await features.change(key, new, user.name)
-
-
-@router.get("/features/{key}/changes")
-async def feature_changes(_: Admin, key: str) -> list[FeatureOut]:
-    return await features.changes(key)
