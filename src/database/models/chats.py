@@ -50,7 +50,7 @@ class ChatMessage(Base, WithId, OfCompany):
     problem: Mapped[str | None] = mapped_column(String(40))
     used: Mapped[list] = mapped_column(Json, default=list)
     capture_id: Mapped[UUID | None] = mapped_column(
-        ForeignKey("captures.id", ondelete="SET NULL")
+        ForeignKey("drafts.id", ondelete="SET NULL")
     )
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(server_default=func.now())

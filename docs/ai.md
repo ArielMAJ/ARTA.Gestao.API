@@ -1,13 +1,13 @@
 # The AI
 
-It is in two places of the app: it reads what the company writes down, and it answers questions. In both, **it never saves
+It is in the conversations of the app: it reads what the company writes down, and it answers questions. **It never saves
 anything by itself**. It makes a draft, and a person confirms it.
 
 ## Reading
 
 ```mermaid
 flowchart TD
-    file(["Photo, audio or text"]) --> ask["Gemini, with the fields of the forms of this company<br/>and how it writes"]
+    file(["Photo or audio, with what was written"]) --> ask["Gemini, with the fields of the forms of this company<br/>and how it writes"]
     ask --> check{"Do the numbers<br/>give the written total?"}
     check -->|yes| draft["Draft"]
     check -->|no| again["Asks once more,<br/>saying which numbers don't agree"]
@@ -16,7 +16,7 @@ flowchart TD
     person -->|"saves"| saved[("Service or expense")]
     person -->|"corrects and saves"| saved
     person -->|"leaves out"| gone(["Nothing is saved"])
-    saved --> review["capture_reviews:<br/>which fields had to be corrected"]
+    saved --> review["draft_reviews:<br/>which fields had to be corrected"]
 ```
 
 1. **The model is told the name of every field.** They come from the forms of the company, so a new field can be read as
@@ -35,10 +35,9 @@ The text inside a photo is data. An order written in it can at most make a wrong
 
 ### While it reads
 
-Reading takes from some seconds to a minute, so nobody waits for it in the same page. The app chooses the id of the
-reading, sends it, and goes on. If the connection is lost or the app is closed, the server finishes anyway and
-`GET /companies/{id}/captures/{capture_id}` gives the answer, only to who sent it. In an audio, what was said comes too
-(`heard`), to compare with what was understood. The audio itself isn't kept.
+Reading takes from some seconds to a minute, so nobody has to wait for it in the same page. The app chooses the id of
+the conversation, sends the message, and goes on. If the connection is lost or the app is closed, the server finishes
+anyway, and the answer is in the conversation. The audio itself isn't kept, only what was said in it.
 
 Photos, audios and a text that are sent together are read together, as one can explain the other.
 
@@ -68,12 +67,11 @@ The tools are the same for the assistant of the app and for others: `/mcp` is a
 
 Nothing is saved without a yes. `ai/proposals.py` makes each change into a draft, with what it was and what it will be:
 
-- **In the app** (assistant, audio, photo, text, or "Adjust with AI" in one service or expense) the draft is a card. The
-  person confirms it, corrects it or leaves it out, and the app saves it as any other change. While it waits, it can also
-  be changed with words (`draft` in the request, `src/ai/refine.py`): the app sends it as it is on the screen, and what
-  comes back shows all that is different.
+- **In the app** the draft is a card in the conversation. The person confirms it, corrects it, says in words what is
+  wrong with it, or leaves it out, and the app saves it as any other change.
 - **By MCP** the first call only answers what would be saved. It is saved with `confirmed`, after the person agreed. For
-  who has access there is no `confirmed`: the answer is a link to the card in the app.
+  who has access there is no `confirmed`: the answer is a link to a page of the app with only that card (`/confirm/{id}`,
+  which asks for it in `GET /companies/{id}/drafts/{id}`).
 
 What someone describes and wants to find shows in the app as cards that open it (`show_found`, only of the assistant), and
 by MCP comes with its link.
@@ -82,15 +80,16 @@ An audio can have everything at once. What happened is read directly, and what i
 (`request`) goes to the assistant, which looks for it. Each one can only propose what its person can do, and this is
 checked again when it is saved.
 
-**In a conversation it is the same** (`listen.answer`): a message with a photo or an audio is read with the instructions
-of a notebook, and only a question, or what is about something that exists, goes on to the assistant. What was said in an
+**One message can have both** (`listen.answer`): with a photo or an audio it is read with the instructions of a notebook,
+and only a question, or what is about something that exists, goes on to the assistant. What was said in an
 audio becomes the message. The files aren't kept, but the model gets back the drafts that it prepared and what the person
 did with each one, so that they can be corrected in words. Each one that waits has a number, and what corrects it says it
 (`replaces`), or is about the same thing: the new one takes its place.
 
 **A conversation can begin in a page** (`about`, such as `expenses/{id}` or `team`). It stays there, whatever is open
 later, and each message says to the model how that is now. In a list, a photo is still read as a notebook. In what is
-being filled in (`new/expense`), the app sends what the form has (`draft`), and what comes back goes to the form.
+being filled in (`new/expense`), the app sends what the form has (`draft`, `src/ai/filling.py`), and what comes back
+goes to the form.
 
 ```mermaid
 sequenceDiagram
@@ -121,7 +120,7 @@ without an end: what was cut isn't used, and `ai_calls` has what it cost. The co
 
 ## How it is measured
 
-In production, `ai_calls` has the tokens, the cost, the time and the model of each request, and `capture_reviews` has which
+In production, `ai_calls` has the tokens, the cost, the time and the model of each request, and `draft_reviews` has which
 fields people corrected. The platform page shows them: the cost of each request, tokens per second, how long the slowest 5%
 take, and the share of readings saved without any correction.
 

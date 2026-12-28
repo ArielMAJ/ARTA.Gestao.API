@@ -1,17 +1,15 @@
 from datetime import date
-from typing import Annotated, Literal
+from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, File, Form, Query, UploadFile
-from pydantic import Field, TypeAdapter, ValidationError
+from pydantic import Field, ValidationError
 from starlette.responses import StreamingResponse
 
-from src.ai import assistant, capture, refine, sound
+from src.ai import capture, filling, sound
 from src.ai import talk as talking
-from src.ai.listen import adjust, listen
 from src.ai.models import File as MediaFile
-from src.ai.pages import ABOUT, WHERE
-from src.database.models import Capture
+from src.ai.pages import WHERE
 from src.exceptions.errors import ApiError, NotFound
 from src.mcp_server import oauth
 from src.schemas.chats import ChatPage, SettledIn, TitleIn, WholeChat
@@ -29,32 +27,11 @@ Name = text(120)
 Files = Annotated[list[UploadFile], File(max_length=4)]
 
 
-class CaptureOut(Output):
+class DraftsOut(Output):
     capture_id: UUID
     drafts: list[dict]
-    settled: dict[int, str] = {}
+    settled: dict[int, str]
     """How each one ended, by its position"""
-    heard: str = ""
-    """What was said in an audio"""
-
-
-def _capture_out(kept: Capture) -> CaptureOut:
-    return CaptureOut(
-        capture_id=kept.id,
-        drafts=kept.drafts,
-        settled=kept.settled,
-        heard=kept.heard,
-    )
-
-
-class TurnIn(Input):
-    role: Literal["user", "model"]
-    text: Annotated[str, Field(max_length=capture.MAX_TEXT)]
-
-
-Turns = TypeAdapter(
-    Annotated[list[TurnIn], Field(min_length=1, max_length=30)],
-)
 
 
 async def _read_files(files: list[UploadFile]) -> list[MediaFile]:
@@ -77,80 +54,21 @@ def _today(day: date | None) -> date:
     return day if day and abs((day - today).days) <= 1 else today
 
 
-def _waiting(draft: str | None) -> refine.DraftIn | None:
+def _waiting(draft: str | None) -> filling.DraftIn | None:
     try:
-        return refine.DraftIn.model_validate_json(draft) if draft else None
+        return filling.DraftIn.model_validate_json(draft) if draft else None
     except ValidationError:
         raise ApiError(code="WRONG_INPUT", status=422) from None
 
 
-@router.post("/companies/{company_id}/captures", dependencies=changes)
-async def read(
-    member: CurrentMember,
-    files: Files = [],  # noqa: B006
-    note: Annotated[str, Form(max_length=capture.MAX_TEXT)] = "",
-    today: Annotated[date | None, Form()] = None,
-    capture_id: Annotated[UUID | None, Form()] = None,
-    draft: Annotated[str | None, Form(max_length=refine.MAX_DRAFT)] = None,
-    about: Annotated[str | None, Form(pattern=ABOUT)] = None,
-) -> CaptureOut:
-    """Reads photos, an audio or a text, and answers with drafts to confirm. With an id
-    chosen by the app, it can ask for them later, if it was closed meanwhile. With
-    `about`, it is asked in the page that is open, and with `draft` it is about what
-    waits for a yes or is still being filled in."""
-    await features.require(member.email, features.CAPTURE)
-    if capture_id and (known := await capture.find(member, capture_id)):
-        return _capture_out(known)
-    media = await _read_files(files)
-    if not media and not note.strip():
-        raise ApiError("There is nothing to read.", code="NOTHING_FOUND", status=422)
-    said = note.strip().replace("\0", "")
-    if draft:
-        kept = await refine.refine(
-            member, _waiting(draft), said, media, _today(today), capture_id
-        )
-    elif about:
-        kept = await adjust(member, about, said, media, _today(today), capture_id)
-    else:
-        kept = await listen(member, said, media, _today(today), capture_id)
-    return _capture_out(kept)
-
-
-# The first one is for the versions of the app before the drafts
-@router.get("/companies/{company_id}/captures/{capture_id}", deprecated=True)
 @router.get("/companies/{company_id}/drafts/{capture_id}")
-async def read_before(member: CurrentMember, capture_id: UUID) -> CaptureOut:
+async def read_drafts(member: CurrentMember, capture_id: UUID) -> DraftsOut:
     found = await capture.find(member, capture_id)
     if not found:
         raise NotFound()
-    return _capture_out(found)
+    return DraftsOut(capture_id=found.id, drafts=found.drafts, settled=found.settled)
 
 
-@router.post("/companies/{company_id}/assistant", dependencies=changes)
-async def talk(
-    member: CurrentMember,
-    turns: Annotated[str, Form(max_length=200_000)],
-    files: Files = [],  # noqa: B006
-    today: Annotated[date | None, Form()] = None,
-) -> assistant.Answer:
-    await features.require(member.email, features.ASSISTANT)
-    try:
-        known = Turns.validate_json(turns)
-    except ValidationError:
-        raise ApiError(code="WRONG_INPUT", status=422) from None
-    if known[-1].role != "user":
-        raise ApiError(code="WRONG_INPUT", status=422)
-    conversation = [assistant.Turn(role=t.role, text=t.text) for t in known]
-    media = await _read_files(files)
-    return await assistant.talk(member, conversation, media, _today(today))
-
-
-@router.put(
-    "/companies/{company_id}/captures/{capture_id}/settled",
-    status_code=204,
-    dependencies=changes,
-    deprecated=True,
-)
 @router.put(
     "/companies/{company_id}/drafts/{capture_id}/settled",
     status_code=204,
@@ -202,7 +120,7 @@ async def say(
     today: Annotated[date | None, Form()] = None,
     about: Annotated[str, Form(pattern=rf"{WHERE}|^$")] = "",
     about_name: Annotated[Name, Form()] = "",
-    draft: Annotated[str | None, Form(max_length=refine.MAX_DRAFT)] = None,
+    draft: Annotated[str | None, Form(max_length=filling.MAX_DRAFT)] = None,
 ) -> StreamingResponse:
     """The answer comes while it is written, one event for each piece. The app chooses
     the id of a new conversation, to ask for it later if it was closed meanwhile."""

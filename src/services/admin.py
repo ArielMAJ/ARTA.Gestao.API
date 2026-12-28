@@ -10,8 +10,8 @@ from sqlalchemy import Float, case, func, select
 from src.database.engine import system
 from src.database.models import (
     AiCall,
-    CaptureReview,
     Company,
+    DraftReview,
     Membership,
     Person,
     Service,
@@ -133,14 +133,14 @@ async def ai_quality() -> dict:
         )
         models = [dict(row._mapping) for row in by_model]
 
-        recent = CaptureReview.created_at >= _since()
+        recent = DraftReview.created_at >= _since()
         reviewed = await db.scalar(
-            select(func.count()).select_from(CaptureReview).where(recent)
+            select(func.count()).select_from(DraftReview).where(recent)
         )
         untouched = await db.scalar(
             select(func.count())
-            .select_from(CaptureReview)
-            .where(recent, func.jsonb_array_length(CaptureReview.corrected) == 0)
+            .select_from(DraftReview)
+            .where(recent, func.jsonb_array_length(DraftReview.corrected) == 0)
         )
 
         async def by_field(column) -> dict[str, int]:
@@ -151,8 +151,8 @@ async def ai_quality() -> dict:
             )
             return dict(rows.all())  # type: ignore[arg-type]
 
-        read = await by_field(CaptureReview.read)
-        corrected = await by_field(CaptureReview.corrected)
+        read = await by_field(DraftReview.read)
+        corrected = await by_field(DraftReview.corrected)
     return {
         "days": DAYS,
         "models": models,

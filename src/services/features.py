@@ -15,7 +15,6 @@ from src.schemas.accounts import FeatureOut, RulesIn
 from src.services.arta import ask
 
 EMAILS = "emails"
-CAPTURE = "ai-capture"
 ASSISTANT = "ai-assistant"
 MCP = "mcp"
 PLANS = "plans"
@@ -24,7 +23,6 @@ SUPPORT = "support"
 # With what each one needs. Turning that off turns it off too
 FEATURES: dict[str, str | None] = {
     EMAILS: None,
-    CAPTURE: None,
     ASSISTANT: None,
     MCP: None,
     PLANS: None,

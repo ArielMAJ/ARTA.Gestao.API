@@ -17,11 +17,11 @@ from starlette.requests import ClientDisconnect
 from starlette.responses import StreamingResponse
 from starlette.types import Receive, Scope, Send
 
-from src.ai import assistant, calls, capture, listen, prompts, refine
+from src.ai import assistant, calls, capture, filling, listen, prompts
+from src.ai.filling import DraftIn
 from src.ai.models import File, Message
 from src.ai.office import Office
 from src.ai.pages import what_is_open
-from src.ai.refine import DraftIn
 from src.ai.writer import Writer
 from src.exceptions.errors import ApiError
 from src.schemas.chats import MessageOut
@@ -108,7 +108,7 @@ async def _prepare(
     files, today = asked.files, asked.today
     if asked.draft and begun.about.startswith("new/"):
         draft = asked.draft
-        found, heard = await refine.prepare(
+        found, heard = await filling.prepare(
             member, draft, asked.text, files, office, today
         )
         if found:
@@ -134,7 +134,7 @@ async def _work(
             said = await _prepare(member, office, begun, turns, sent, writer)
             text, drafts = said.text, said.drafts
             await assistant.with_files(member, drafts, sent.files)
-            kept = await capture.keep(member, "assistant", drafts) if drafts else None
+            kept = await capture.keep(member, drafts) if drafts else None
             replaced = _replaced(waiting, drafts)
             await chats.replace(member, replaced)
             await _stop(saving)

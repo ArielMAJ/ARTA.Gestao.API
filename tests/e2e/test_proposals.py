@@ -4,13 +4,13 @@ import json
 
 import pytest
 
-from tests.e2e.test_ai import ask, capture
+from tests.e2e.test_ai import ask, tell
 from tests.e2e.test_mcp import call, key_of, values
 
 
 @pytest.fixture(autouse=True)
 def turned_on(world):
-    for feature in ("mcp", "ai-assistant", "ai-capture"):
+    for feature in ("mcp", "ai-assistant"):
         world.turn_on(feature)
 
 
@@ -22,7 +22,7 @@ def nobody(client_of):
 async def drafts_of(world, client, office, *calls):
     world.will_say("", calls=list(calls))
     world.will_say("Pronto para revisão.")
-    return (await ask(client, office, "faça isso")).json()["drafts"]
+    return (await ask(client, office, "faça isso"))["drafts"]
 
 
 async def mcp(nobody, key, tool, /, **arguments):
@@ -188,8 +188,8 @@ async def test_access_is_only_decided_in_the_app(office, nobody):
         shown = await call(nobody, key, name, **arguments, confirmed=True)
         answer = shown["structuredContent"]
         assert answer["saved"] is False
-        assert answer["link"].startswith("http://localhost:5173/capture?open=")
-        kept = answer["link"].split("open=")[1]
+        assert answer["link"].startswith("http://localhost:5173/confirm/")
+        kept = answer["link"].split("/confirm/")[1]
         path = f"{office.url}/drafts/{kept}"
         assert len((await office.admin.get(path)).json()["drafts"]) == 1
         assert (await office.admin.get(path)).json()["settled"] == {}
@@ -257,7 +257,7 @@ async def test_an_audio_asks_for_anything(world, office):
     change = {"service_id": made["id"], "status": "paid"}
     world.will_say("", calls=[("change_service", change)])
     world.will_say("Pronto.")
-    read = (await capture(office.admin, office)).json()
+    read = await tell(office.admin, office)
     assert [one["kind"] for one in read["drafts"]] == ["expense", "service"]
     assert read["drafts"][1]["fields"]["id"] == made["id"]
     assert "marca o guincho A1" in json.dumps(world.asked[1]["messages"])
@@ -265,17 +265,14 @@ async def test_an_audio_asks_for_anything(world, office):
     # A question is answered too
     world.will_say({"records": [{"kind": "request", "description": "quanto entrou?"}]})
     world.will_say("Entraram R$ 384,00.")
-    [reply] = (await capture(office.admin, office)).json()["drafts"]
-    assert (reply["kind"], reply["fields"]) == (
-        "reply",
-        {"text": "Entraram R$ 384,00."},
-    )
+    read = await tell(office.admin, office)
+    assert (read["text"], read["drafts"]) == ("Entraram R$ 384,00.", [])
 
     # What was read isn't lost when the rest fails
     world.will_say({"records": [spent, pay]})
     world.answers += [503, 503]
-    read = (await capture(office.admin, office)).json()
-    assert [one["problems"] for one in read["drafts"]][1] == ["NOT_DONE"]
+    read = await tell(office.admin, office)
+    assert [one["problems"] for one in read["drafts"]][0] == ["NOT_DONE"]
 
 
 async def test_adjusting_what_is_open(world, office):
@@ -285,8 +282,7 @@ async def test_adjusting_what_is_open(world, office):
     world.will_say("Pronto.")
     about = f"services/{made['id']}"
     note = "foram 80 km"
-    read = await capture(office.admin, office, files=(), note=note, about=about)
-    [draft] = read.json()["drafts"]
+    [draft] = (await tell(office.admin, office, note, (), about=about))["drafts"]
     assert {one["after"] for one in draft["changes"]} == {"80", "316.00"}
     said = world.asked[0]["messages"][-1]["content"]
     assert made["id"] in json.dumps(said) and note in json.dumps(said)
@@ -300,8 +296,8 @@ async def test_adjusting_what_is_open(world, office):
         (office.admin, "team\n", 422),
         (office.admin, "services/../team", 422),
     ):
-        refused = await capture(who, office, files=(), note=note, about=what)
-        assert refused.status_code == status
+        refused = await tell(who, office, note, (), about=what)
+        assert refused["status"] == status
     assert len(world.asked) == 2
 
 
@@ -329,22 +325,21 @@ async def test_every_page_can_ask(world, office, make_office):
             world.asked.clear()
             world.will_say("Qual deles?")
             client = getattr(office, role)
-            read = await capture(client, office, files=(), note="muda", about=about)
+            read = await tell(client, office, "muda", (), about=about)
             if role in who.split():
-                assert read.status_code == 200, (about, role, read.text)
                 said = json.dumps(world.asked[0]["messages"][-1], ensure_ascii=False)
                 assert known in said and "muda" in said, about
-                assert [one["kind"] for one in read.json()["drafts"]] == ["reply"]
+                assert read["text"] == "Qual deles?"
             else:
-                assert read.status_code == 403, (about, role)
+                assert read["status"] == 403, (about, role)
                 assert not world.asked
                 world.answers.pop()
 
     # What is of another company isn't there
     other = await make_office()
     for about in (f"partners/{partner['id']}", f"forms/{office.forms['Guincho']}"):
-        lost = await capture(other.admin, other, files=(), note="muda", about=about)
-        assert lost.status_code == 404
+        lost = await tell(other.admin, other, "muda", (), about=about)
+        assert lost["status"] == 404
 
 
 async def test_finds_what_is_described(make_office, world, nobody):
@@ -384,7 +379,7 @@ async def test_finds_what_is_described(make_office, world, nobody):
     world.will_say("", calls=[("search_services", {"search": "gol prata"})])
     world.will_say("", calls=[("show_found", {"kind": "service", "ids": [made["id"]]})])
     world.will_say("Encontrei 1 serviço.")
-    answer = (await ask(office.admin, office, "cadê o Gol prata?")).json()
+    answer = await ask(office.admin, office, "cadê o Gol prata?")
     assert answer["text"] == "Encontrei 1 serviço."
     [card] = answer["drafts"]
     assert (card["kind"], card["fields"]["id"]) == ("found", made["id"])
@@ -393,5 +388,5 @@ async def test_finds_what_is_described(make_office, world, nobody):
     # Nothing of who can't see it
     world.will_say("", calls=[("show_found", {"kind": "service", "ids": [made["id"]]})])
     world.will_say("Nada.")
-    answer = (await ask(office.staff, office, "cadê o Gol prata?")).json()
+    answer = await ask(office.staff, office, "cadê o Gol prata?")
     assert answer["drafts"] == []

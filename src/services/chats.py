@@ -13,7 +13,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.database.engine import tenant
-from src.database.models import Capture, CaptureReview, Chat, ChatMessage
+from src.database.models import Chat, ChatMessage, DraftReview, KeptDrafts
 from src.exceptions.errors import ApiError, NotFound
 from src.schemas.chats import ChatOut, ChatPage, MessageOut, SettledIn, WholeChat
 from src.services.access import Member
@@ -120,17 +120,17 @@ async def _with_drafts(
     db: AsyncSession, messages: list[ChatMessage]
 ) -> list[MessageOut]:
     ids = [one.capture_id for one in messages if one.capture_id]
-    captures: dict[UUID, Capture] = {}
+    captures: dict[UUID, KeptDrafts] = {}
     settled: dict[UUID, dict[int, str]] = defaultdict(dict)
     if ids:
-        found = await db.scalars(select(Capture).where(Capture.id.in_(ids)))
+        found = await db.scalars(select(KeptDrafts).where(KeptDrafts.id.in_(ids)))
         captures = {one.id: one for one in found}
         for one in captures.values():
             settled[one.id] = {int(key): how for key, how in one.settled.items()}
         # What was saved says it by itself, if the app closed before telling
         saved = await db.execute(
-            select(CaptureReview.capture_id, CaptureReview.position).where(
-                CaptureReview.capture_id.in_(ids)
+            select(DraftReview.capture_id, DraftReview.position).where(
+                DraftReview.capture_id.in_(ids)
             )
         )
         for capture_id, position in saved:
@@ -290,7 +290,7 @@ async def replace(member: Member, waited: list[tuple[UUID, int]]) -> None:
     """The ones that another draft took the place of."""
     async with tenant(member.company_id) as db:
         for capture_id, position in waited:
-            kept = await db.get(Capture, capture_id, with_for_update=True)
+            kept = await db.get(KeptDrafts, capture_id, with_for_update=True)
             if kept:
                 kept.settled = {**kept.settled, str(position): "left"}
 
@@ -300,11 +300,11 @@ async def settle(member: Member, capture_id: UUID, done: SettledIn) -> None:
     conversation shows how it ended."""
     async with tenant(member.company_id) as db:
         kept = await db.scalar(
-            select(Capture)
+            select(KeptDrafts)
             .where(
-                Capture.id == capture_id,
-                Capture.company_id == member.company_id,
-                Capture.created_by == member.person_id,
+                KeptDrafts.id == capture_id,
+                KeptDrafts.company_id == member.company_id,
+                KeptDrafts.created_by == member.person_id,
             )
             .with_for_update()
         )

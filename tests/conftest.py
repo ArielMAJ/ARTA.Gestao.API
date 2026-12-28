@@ -31,6 +31,7 @@ import pytest
 from sqlalchemy import text
 
 from src.ai import models
+from src.ai.prompts import TITLE
 from src.app import get_app
 from src.database.engine import engine
 from src.services import access, arta, arta_login, features
@@ -107,7 +108,11 @@ class World:
                 self.emails.append(json.loads(request.content))
                 return httpx.Response(200, json={"status": "sent"})
             case "gateway":
-                self.asked.append(json.loads(request.content))
+                body = json.loads(request.content)
+                if not self.answers and body["messages"][0]["content"] == TITLE:
+                    # The name of a conversation, for who isn't testing it
+                    return httpx.Response(503)
+                self.asked.append(body)
                 reply = self.answers.pop(0)
                 if reply == 200:
                     return httpx.Response(200, content=self.pieces)

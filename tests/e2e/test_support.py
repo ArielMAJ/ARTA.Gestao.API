@@ -127,7 +127,7 @@ async def test_what_the_app_knows_never_stops_anyone(office, support, device):
 
 
 async def test_an_audio_becomes_a_title_and_a_text(world, office, support):
-    world.turn_on("ai-capture")
+    world.turn_on("ai-assistant")
     world.will_say({"heard": "O relatório sai em branco.", "title": "Relatório vazio"})
     assert (await send(office.admin, office, wav(2))).status_code == 200
     body = support.opened
@@ -140,7 +140,7 @@ async def test_an_audio_becomes_a_title_and_a_text(world, office, support):
 
 @pytest.mark.parametrize("answer", [500, {"title": 3}, "nada"])
 async def test_without_the_ai_it_goes_anyway(world, office, support, answer):
-    world.turn_on("ai-capture")
+    world.turn_on("ai-assistant")
     if answer == 500:
         world.answers += [500] * 6
     else:
@@ -251,7 +251,7 @@ async def test_the_assistant_only_prepares_it(world, office, support):
     assert dict(support.opened["rows"])["Enviado por"] == "Assistente do app"
     ended = {"position": 0, "how": "saved"}
     ended["draft"] = {"kind": "ticket", "fields": {"title": "Corrigido"}}
-    path = f"{office.url}/captures/{answer['capture_id']}/settled"
+    path = f"{office.url}/drafts/{answer['capture_id']}/settled"
     assert (await office.admin.put(path, json=ended)).status_code == 204
 
 
