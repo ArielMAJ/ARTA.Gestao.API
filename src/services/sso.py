@@ -8,8 +8,9 @@ import httpx
 from loguru import logger
 
 from src.config.env import Config
-from src.exceptions.errors import ApiError, NotLoggedIn, TooMany, Unavailable
+from src.exceptions.errors import ApiError, Forbidden, NotLoggedIn, TooMany, Unavailable
 from src.schemas.accounts import TokenOut
+from src.schemas.visits import Visit
 from src.services.arta import ask
 from src.utils.visitors import visitor
 
@@ -28,6 +29,8 @@ class Account:
     name: str
     email: str
     is_email_confirmed: bool
+    visit: Visit | None = None
+    """When it is who takes care of the platform, looking as this person"""
 
 
 _asking: dict[str, asyncio.Task[Account]] = {}
@@ -59,6 +62,7 @@ async def _identify(authorization: str, language: str) -> Account:
         name=person["name"],
         email=person["email"],
         is_email_confirmed=person["is_email_confirmed"],
+        visit=Visit(**said) if (said := person.get("visit")) else None,
     )
 
 
@@ -69,6 +73,15 @@ async def log_in(email: str, password: str) -> TokenOut:
     if response.status_code in (401, 422):
         raise ApiError("Wrong email or password.", code="WRONG_LOGIN", status=401)
     _expect(response, "/auth/token")
+    return TokenOut(**response.json())
+
+
+async def open_visit(code: str) -> TokenOut:
+    """The code is of the backoffice, and works once."""
+    response = await _sso("POST", "/auth/visit", json={"code": code})
+    if response.status_code == 400:
+        raise ApiError("This link doesn't work anymore.", code="INVALID_LINK")
+    _expect(response, "/auth/visit")
     return TokenOut(**response.json())
 
 
@@ -191,6 +204,8 @@ def _expect(response: httpx.Response, path: str) -> None:
     if response.is_success:
         return
     explain_refusal(response)
+    if response.status_code == 403 and _problem(response).get("type") == "visit":
+        raise Forbidden("Only the user can do this.", code="ONLY_THE_USER")
     if response.status_code == 401:
         raise NotLoggedIn()
     if response.status_code == 429:

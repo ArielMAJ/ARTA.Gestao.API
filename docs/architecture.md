@@ -76,6 +76,43 @@ whatever the browser sends, and it has to be in the panel of ARTA.SSO.
 When an account is created or connected, ARTA.SSO also gets the address, place and device of the person, for the email
 about new accounts. They aren't kept here.
 
+### What the backoffice does here
+
+Who takes care of the platform works in ARTA.Backoffice, which asks `/admin/*` with a key that no app has. Only the
+SHA-256 of the key is here (`ADMIN_KEYS_SHA256`), and without one these addresses don't exist for it. `X-BY` says which
+ARTA account it was.
+
+It can also open the app as one of its users, to see what they see. ARTA.SSO decides who can, asks for a reason and ends
+it after 30 minutes. Here is what a visit can do (`services/visits.py`):
+
+```mermaid
+sequenceDiagram
+    actor S as Who takes care of the platform
+    participant B as Backoffice
+    participant L as ARTA.SSO
+    participant W as App, in a new tab
+    participant A as API
+    S->>B: opens as this user, with a reason
+    B->>L: a visit, only to look or also to change
+    L-->>B: a code that works once
+    B-->>W: /visit, with the code after the #
+    W->>A: POST /auth/visit
+    A->>L: the code, with the key of the app
+    L-->>A: a login with a mark: who it is, and until when
+    A->>A: writes "visited" in the history of each company of the user
+    loop Each request
+        A->>L: whose login is this?
+        L-->>A: the user, and the mark
+        A->>A: can a visit do this?
+    end
+```
+
+- **Only to look** refuses every change. **To change** opens what is in `CAN_CHANGE`, one by one: the work of the company.
+  A new address stays closed until someone adds it there.
+- Never in a visit: the login, the email, the team, deleting a company, the plan, credits, integrations and tickets.
+- The company sees it: what was changed has `by_support` in the history, together with the name of the user.
+- It isn't a login of the user: it doesn't count as the last time that they were here, nor ends their login.
+
 ### An answer of the assistant
 
 The app chooses the id of a new conversation, so it can ask for it later even if it was closed before the first word.

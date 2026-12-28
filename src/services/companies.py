@@ -83,6 +83,7 @@ async def about(user: User) -> Me:
         invitations=invitations,
         deleted_companies=deleted,
         limits=await limits.current(),
+        visit=user.visit,
     )
 
 

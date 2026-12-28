@@ -2,12 +2,13 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, Request
 
-from src.exceptions.errors import ApiError, Unavailable
+from src.exceptions.errors import ApiError, NotLoggedIn, Unavailable
 from src.schemas.accounts import (
     ArtaAnswer,
     ArtaCodeIn,
     ArtaProofIn,
     ArtaTicketIn,
+    CodeIn,
     ConnectedLogins,
     EmailIn,
     LoginIn,
@@ -18,7 +19,7 @@ from src.schemas.accounts import (
     TokenIn,
     TokenOut,
 )
-from src.services import arta_login, features, sso
+from src.services import arta_login, features, sso, visits
 from src.services.access import AnyUser, Authorization, Language, current_user
 from src.utils.rate_limits import address_of, consume
 
@@ -37,6 +38,18 @@ async def log_in(login: LoginIn, address: Address) -> TokenOut:
     await consume("login-address", address)
     await consume("login", f"{address}:{login.email.lower()}")
     return await sso.log_in(login.email, login.password)
+
+
+@router.post("/visit")
+async def open_visit(given: CodeIn, address: Address) -> TokenOut:
+    """Who takes care of the platform opens the app as one of its users."""
+    await consume("login-address", address)
+    login = await sso.open_visit(given.code)
+    account = await sso.who_is(f"Bearer {login.access_token}")
+    if not account.visit:
+        raise NotLoggedIn()
+    await visits.begin(account.id, account.name, account.email, account.visit)
+    return login
 
 
 @router.post("/logout", status_code=204)
@@ -113,6 +126,7 @@ async def open_with_arta(
     given: ArtaCodeIn,
     address: Address,
     language: Language,
+    request: Request,
     authorization: Authorization = "",
 ) -> ArtaAnswer:
     """
@@ -121,7 +135,7 @@ async def open_with_arta(
     """
     await consume("login-address", address)
     if authorization:
-        await current_user(language, authorization)
+        await current_user(request, language, authorization)
     answer = await arta_login.open_with(given.code, given.verifier, authorization)
     if answer.missing != "account" or not answer.ticket:
         return answer
