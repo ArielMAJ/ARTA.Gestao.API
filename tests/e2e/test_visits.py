@@ -1,5 +1,6 @@
 """Who takes care of the platform opens the app as one of its users."""
 
+import re
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
@@ -125,6 +126,50 @@ async def test_each_route_that_changes_something_was_thought_about(app):
     assert routes >= visits.CAN_CHANGE
     assert routes >= visits.ONLY_LOOKS
     assert routes >= visits.CLOSED
+
+
+PUBLIC = {
+    "/auth/login",
+    "/auth/logout",
+    "/auth/register",
+    "/auth/visit",
+    "/auth/email-confirmation/confirm",
+    "/auth/password-reset",
+    "/auth/password-reset/confirm",
+    "/auth/arta/connect",
+    "/auth/arta/code",
+}
+"""They don't look at who is logged in"""
+
+
+async def test_every_address_that_changes_something_refuses_who_only_looks(
+    app, office, visit
+):
+    """One by one, as someone who writes the requests by hand."""
+    looking = await visit("admin")
+    names = {"company_id": office.id, "key": "emails", "person_id": 1}
+    code = {"code": "x" * 43, "verifier": "y" * 43}
+    tried = 0
+    for path, methods in app.openapi()["paths"].items():
+        address = re.sub(
+            r"{(\w+)}", lambda name: str(names.get(name[1], uuid4())), path
+        )
+        for method in methods.keys() - {"get"}:
+            what = f"{method.upper()} {path}"
+            if path in PUBLIC or what in visits.ONLY_LOOKS:
+                continue
+            body = code if path == "/auth/arta" else {}
+            refused = await looking.request(method, address, json=body)
+            tried += 1
+            if path.startswith("/admin"):
+                # As for anyone who takes care of nothing
+                assert refused.status_code in (403, 404), what
+                continue
+            assert refused.status_code == 403, (what, refused.text)
+            is_open = what in visits.CAN_CHANGE
+            wanted = "VISIT_ONLY_LOOKS" if is_open else "ONLY_THE_USER"
+            assert code_of(refused) == wanted, what
+    assert tried > 50
 
 
 async def test_a_visit_isnt_a_login_of_the_user(office, visit):
