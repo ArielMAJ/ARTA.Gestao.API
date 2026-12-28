@@ -32,12 +32,19 @@ Files = Annotated[list[UploadFile], File(max_length=4)]
 class CaptureOut(Output):
     capture_id: UUID
     drafts: list[dict]
+    settled: dict[int, str] = {}
+    """How each one ended, by its position"""
     heard: str = ""
     """What was said in an audio"""
 
 
 def _capture_out(kept: Capture) -> CaptureOut:
-    return CaptureOut(capture_id=kept.id, drafts=kept.drafts, heard=kept.heard)
+    return CaptureOut(
+        capture_id=kept.id,
+        drafts=kept.drafts,
+        settled=kept.settled,
+        heard=kept.heard,
+    )
 
 
 class TurnIn(Input):
@@ -109,7 +116,9 @@ async def read(
     return _capture_out(kept)
 
 
-@router.get("/companies/{company_id}/captures/{capture_id}")
+# The first one is for the versions of the app before the drafts
+@router.get("/companies/{company_id}/captures/{capture_id}", deprecated=True)
+@router.get("/companies/{company_id}/drafts/{capture_id}")
 async def read_before(member: CurrentMember, capture_id: UUID) -> CaptureOut:
     found = await capture.find(member, capture_id)
     if not found:
@@ -138,6 +147,12 @@ async def talk(
 
 @router.put(
     "/companies/{company_id}/captures/{capture_id}/settled",
+    status_code=204,
+    dependencies=changes,
+    deprecated=True,
+)
+@router.put(
+    "/companies/{company_id}/drafts/{capture_id}/settled",
     status_code=204,
     dependencies=changes,
 )

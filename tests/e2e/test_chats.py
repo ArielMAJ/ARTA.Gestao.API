@@ -210,7 +210,7 @@ async def test_drafts_come_back_with_what_was_done(world, office):
         json={**fields, "capture": {"id": capture, "position": 0}},
     )
     assert saved.status_code == 201, saved.text
-    path = f"{office.url}/captures/{capture}/settled"
+    path = f"{office.url}/drafts/{capture}/settled"
     left = {"position": 1, "how": "left"}
     told = await office.admin.put(path, json=left)
     assert told.status_code == 204
@@ -229,7 +229,7 @@ async def test_the_conversation_keeps_how_each_draft_ended(world, office):
     world.will_say("Título")
     events = await say(office.admin, office, chat, "anota dois")
     message = next(e for e in events if e["type"] == "done")["message"]
-    path = f"{office.url}/captures/{message['capture_id']}/settled"
+    path = f"{office.url}/drafts/{message['capture_id']}/settled"
     fields = {**message["drafts"][0]["fields"], "notes": "Corrigido"}
     saved = await office.admin.post(f"{office.url}/services", json=fields)
     final = {"kind": "service", "fields": fields, "saved_id": saved.json()["id"]}
@@ -265,7 +265,7 @@ async def test_what_a_draft_was_is_checked(world, office, draft):
     message = next(e for e in events if e["type"] == "done")["message"]
     assert len(message["drafts"]) == 1
     answer = await office.admin.put(
-        f"{office.url}/captures/{message['capture_id']}/settled",
+        f"{office.url}/drafts/{message['capture_id']}/settled",
         content=f'{{"position": 0, "how": "saved", "draft": {draft}}}',
         headers={"Content-Type": "application/json"},
     )
@@ -332,7 +332,7 @@ async def test_a_photo_is_read_as_outside_of_a_conversation(world, office):
     before = [one["content"] for one in world.asked[-1]["messages"][1:]]
     assert before[0] == "(1 arquivo enviado)"
     assert "espera a confirmação" in before[1] and '"km": "60"' in before[1]
-    path = f"{office.url}/captures/{message['capture_id']}/settled"
+    path = f"{office.url}/drafts/{message['capture_id']}/settled"
     await office.admin.put(path, json={"position": 0, "how": "left"})
     world.will_say("Certo.")
     await say(office.admin, office, chat, "deixa")
