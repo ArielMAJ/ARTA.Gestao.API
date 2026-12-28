@@ -119,6 +119,7 @@ def _my_company(company: Company, role: str) -> MyCompany:
         currency=company.currency,
         role=Role(role),
         suspended=company.suspended_at is not None,
+        needs_plan=company.needs_plan,
     )
 
 

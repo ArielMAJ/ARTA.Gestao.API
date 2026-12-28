@@ -200,6 +200,8 @@ class MyCompany(Output):
     currency: str
     role: Role
     suspended: bool
+    needs_plan: bool = False
+    """It isn't the free one of who created it"""
     plan_state: PlanState = "open"
     """Without a plan, one that isn't free is only to look"""
 

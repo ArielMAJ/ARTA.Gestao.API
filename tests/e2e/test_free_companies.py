@@ -136,7 +136,7 @@ async def second(shop, ana) -> dict:
 
 async def test_another_one_only_opens_with_a_plan(shop, ana, second):
     url = f"/companies/{second['id']}"
-    assert second["plan_state"] == "unpaid"
+    assert (second["needs_plan"], second["plan_state"]) == (True, "unpaid")
     forms = (await ana.get(f"{url}/forms")).json()
     # The first plan that is paid has room for all of them
     assert not any(form["archived"] for form in forms)
