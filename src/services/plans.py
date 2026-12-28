@@ -285,7 +285,7 @@ async def _describe(member: Member, found: MyPlan) -> MyPlan:
             for name in COUNTED
             if name in found.plan.limits
         }
-    if member.role not in (Role.ADMIN, Role.PLATFORM):
+    if member.role is not Role.ADMIN:
         found = found.model_copy(
             update={
                 "price": None,

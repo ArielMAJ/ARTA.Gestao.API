@@ -8,7 +8,7 @@ from src.utils import rate_limits
 
 async def test_without_a_login(client_of, office):
     nobody = client_of(None)
-    for path in ("/me", f"{office.url}/services", f"{office.url}/team", "/admin/ai"):
+    for path in ("/me", f"{office.url}/services", f"{office.url}/team"):
         assert (await nobody.get(path)).status_code == 401
     old = await nobody.get("/me", headers={"Authorization": "Bearer old"})
     assert old.json()["error"]["code"] == "REPLACED"

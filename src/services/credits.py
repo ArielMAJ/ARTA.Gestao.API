@@ -23,12 +23,8 @@ from src.database.models import Person
 from src.exceptions.errors import ApiError, Unavailable
 from src.schemas.credits import (
     Action,
-    AdminCreditsOut,
     CreditLine,
-    CreditRules,
-    CreditRulesOut,
     CreditsOut,
-    OwnRules,
     PersonShare,
     SpendingIn,
     Support,
@@ -243,15 +239,6 @@ async def usage(company_id: UUID, month: str) -> UsageOut:
     return whole
 
 
-async def for_admin(company_id: UUID, person_id: int) -> AdminCreditsOut:
-    found = await _owner_of(company_id, person_id)
-    return AdminCreditsOut(
-        **_for_the_app(found),
-        own_rules=OwnRules(**found["own_rules"]),
-        history=await history(company_id),
-    )
-
-
 async def left_of(owners: Iterable[tuple[UUID, int]]) -> dict[UUID, int]:
     """For a list, which opens also when ARTA.Credits doesn't answer."""
     body = {"owners": [_owner(*owner) for owner in owners]}
@@ -262,38 +249,6 @@ async def left_of(owners: Iterable[tuple[UUID, int]]) -> dict[UUID, int]:
     except Unavailable:
         return {}
     return {UUID(one["id"]): one["credits"] + one["allowance_left"] for one in found}
-
-
-async def give(company_id: UUID, amount: int, given_by: int) -> None:
-    body = {"amount": amount, "given_by": str(given_by)}
-    await _manage("POST", f"/owners/{company_id}/gifts", json=body)
-
-
-async def change_company(company_id: UUID, new: OwnRules, changed_by: int) -> None:
-    body = {**new.model_dump(), "changed_by": str(changed_by)}
-    if "session_allowance" not in new.model_fields_set:
-        del body["session_allowance"]
-    await _manage("PUT", f"/owners/{company_id}/rules", json=body)
-
-
-async def rules() -> CreditRulesOut:
-    return _rules(await _manage("GET", "/rules"))
-
-
-async def change_rules(new: CreditRules, changed_by: int) -> CreditRulesOut:
-    body = {**new.model_dump(), "changed_by": str(changed_by)}
-    if not new.metered:
-        # ARTA.Credits keeps the one that it has
-        del body["metered"]
-    if "session_allowance" not in new.model_fields_set:
-        del body["session_allowance"]
-    return _rules(await _manage("PUT", "/rules", json=body))
-
-
-def _rules(found: dict[str, Any]) -> CreditRulesOut:
-    values = {key: found.get(key) for key in CreditRules.model_fields}
-    values["prices"] = _prices(found["prices"])
-    return CreditRulesOut(rules=CreditRules(**values), used_today=found["used_today"])
 
 
 def _prices(prices: dict[str, int]) -> dict[str, int]:

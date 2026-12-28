@@ -51,7 +51,7 @@ async def test_a_visit_sees_what_the_user_sees_and_only_looks(office, visit):
     looking = await visit("staff")
     me = (await looking.get("/me")).json()
     assert (me["name"], me["visit"]["by"]) == ("Keila Ajuda", "Ariel")
-    assert me["visit"]["can_change"] is False and me["is_admin"] is False
+    assert me["visit"]["can_change"] is False
     assert (await office.staff.get("/me")).json()["visit"] is None
     # The same role as the user, neither more nor less
     path = f"{office.url}/services"
@@ -163,7 +163,7 @@ async def test_every_address_that_changes_something_refuses_who_only_looks(
             tried += 1
             if path.startswith("/admin"):
                 # As for anyone who takes care of nothing
-                assert refused.status_code in (403, 404), what
+                assert refused.status_code == 404, what
                 continue
             assert refused.status_code == 403, (what, refused.text)
             is_open = what in visits.CAN_CHANGE
@@ -200,14 +200,3 @@ async def test_a_code_that_doesnt_open(world, office, client_of):
     )
     refused = await nobody.post("/auth/visit", json={"code": CODE})
     assert refused.status_code == 401
-
-
-async def test_an_admin_of_the_app_isnt_one_in_a_visit(world, client_of):
-    admin = world.add("Ada", id=1)
-    ends_at = str(datetime.now(UTC) + timedelta(minutes=30))
-    world.people["token-1"]["visit"] = {
-        "by": "Ariel",
-        "can_change": True,
-        "ends_at": ends_at,
-    }
-    assert (await client_of(admin).get("/admin/totals")).status_code == 404

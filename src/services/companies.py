@@ -76,7 +76,6 @@ async def about(user: User) -> Me:
         id=user.id,
         name=user.name,
         email=user.email,
-        is_admin=user.is_admin,
         must_confirm_email=user.must_confirm_email,
         features=sorted(await features.active(user.email)),
         companies=companies,
@@ -91,7 +90,7 @@ def _my_company(company: Company, role: str) -> MyCompany:
     return MyCompany(
         id=company.id,
         kind=company.kind,
-        tax_id=company.tax_id if role in (Role.ADMIN, Role.PLATFORM) else "",
+        tax_id=company.tax_id if role == Role.ADMIN else "",
         name=company.name,
         phone=company.phone,
         city=company.city,

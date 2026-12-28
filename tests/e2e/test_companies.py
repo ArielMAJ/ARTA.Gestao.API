@@ -1,10 +1,4 @@
-from uuid import uuid4
-
 import pytest
-from sqlalchemy import select
-
-from src.database.engine import system
-from src.database.models import PlatformVisit
 
 
 @pytest.mark.parametrize(
@@ -174,50 +168,3 @@ async def test_currency(office):
     assert kept.json()["currency"] == "ARS"
     wrong = await office.admin.put(office.url, json={**change, "currency": "XXX"})
     assert wrong.status_code == 422
-
-
-async def test_admin(world, office, client_of):
-    admin = client_of(world.add("Ada Admin", id=1))
-    for path in ("totals", "ai", "companies", "features", "features/emails/changes"):
-        assert (await office.admin.get(f"/admin/{path}")).status_code == 404
-        assert (await admin.get(f"/admin/{path}")).status_code == 200
-
-    rules = {"enabled": True}
-    changed = await admin.put("/admin/features/emails", json=rules)
-    assert changed.json()["enabled"]
-    assert (await admin.put("/admin/features/nope", json=rules)).status_code == 404
-    refused = await office.admin.put("/admin/features/emails", json=rules)
-    assert refused.status_code == 404
-
-    suspend = {"suspended": True, "ai_daily_limit": 5}
-    await admin.put(f"/admin/companies/{office.id}", json=suspend)
-    closed = await office.admin.get(f"{office.url}/services")
-    assert closed.json()["error"]["code"] == "COMPANY_SUSPENDED"
-    missing = await admin.put(f"/admin/companies/{uuid4()}", json=suspend)
-    assert missing.status_code == 404
-
-
-async def test_who_takes_care_of_the_platform_sees_all_and_changes_nothing(
-    world, office, client_of
-):
-    platform = client_of(world.add("Ada Admin", id=1))
-    service = await office.service(protocol="seen")
-    seen = (await platform.get(f"{office.url}/services")).json()
-    assert seen["items"][0]["values"]["protocol"] == "seen"
-    assert not seen["items"][0]["can_edit"]
-    for path in ("team", "settings", "forms", "partners", "expenses"):
-        assert (await platform.get(f"{office.url}/{path}")).status_code == 200
-    body = office.body(values={"km": 1})
-    path = f"{office.url}/services"
-    assert (await platform.post(path, json=body)).status_code == 403
-    assert (await platform.delete(f"{path}/{service['id']}")).status_code == 403
-    assert (
-        await platform.post(f"{office.url}/chats/{uuid4()}/messages")
-    ).status_code == 403
-
-    # It is written down for the platform, and isn't something that the company did
-    async with system() as db:
-        visits = select(PlatformVisit).where(PlatformVisit.company_id == office.id)
-        assert len((await db.scalars(visits)).all()) == 1
-    history = (await office.admin.get(f"{office.url}/history")).json()
-    assert "Ada Admin" not in {event["person_name"] for event in history["items"]}
