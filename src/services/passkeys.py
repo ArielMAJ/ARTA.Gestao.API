@@ -57,7 +57,11 @@ async def add(signed: dict[str, Any], authorization: str) -> PasskeyOut:
 
 
 async def remove(passkey_id: int, authorization: str) -> None:
-    path = f"{PASSKEYS}/{passkey_id}"
+    # It becomes a part of an address
+    one = str(passkey_id)
+    if not one.isalnum():
+        raise ValueError("That isn't the id of a passkey")
+    path = f"{PASSKEYS}/{one}"
     response = await _sso("DELETE", path, authorization=authorization)
     _expect(response, f"{PASSKEYS}/id")
 

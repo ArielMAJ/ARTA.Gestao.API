@@ -101,7 +101,8 @@ async def test_adding_seeing_and_removing(on, office):
     assert (added.status_code, added.json()) == (201, ONE)
     on.sso["/auth/passkeys"] = ok([ONE])
     assert (await staff.get("/auth/passkeys")).json() == [ONE]
-    assert (await staff.delete("/auth/passkeys/7")).status_code == 204
+    removed = await staff.delete("/auth/passkeys/7")
+    assert removed.status_code == 204
     mine = staff.headers["Authorization"].removeprefix("Bearer ")
     assert {token for *_, token in on.sent_to_sso} == {mine}
 
