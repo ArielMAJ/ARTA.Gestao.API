@@ -18,6 +18,7 @@ from src.entrypoints import (
     credits,
     history,
     monitoring,
+    passkeys,
     plans,
     support,
 )
@@ -54,6 +55,7 @@ def get_app() -> FastAPI:
     routes = (
         monitoring,
         auth,
+        passkeys,
         companies,
         business,
         history,

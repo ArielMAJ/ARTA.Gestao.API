@@ -138,6 +138,8 @@ PUBLIC = {
     "/auth/password-reset/confirm",
     "/auth/arta/connect",
     "/auth/arta/code",
+    "/auth/passkeys/login",
+    "/auth/passkeys/login/options",
 }
 """They don't look at who is logged in"""
 
@@ -148,6 +150,7 @@ async def test_every_address_that_changes_something_refuses_who_only_looks(
     """One by one, as someone who writes the requests by hand."""
     looking = await visit("admin")
     names = {"company_id": office.id, "key": "emails", "person_id": 1}
+    names["passkey_id"] = 1
     code = {"code": "x" * 43, "verifier": "y" * 43}
     tried = 0
     for path, methods in app.openapi()["paths"].items():

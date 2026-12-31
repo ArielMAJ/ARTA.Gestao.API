@@ -1,5 +1,5 @@
 from datetime import datetime
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 from uuid import UUID
 
 from pydantic import AfterValidator, BeforeValidator, EmailStr, Field
@@ -76,6 +76,51 @@ class LoginsToEnd(Input):
     this_too: bool = False
 
 
+Signed = Annotated[dict[str, Any], Field(max_length=20)]
+"""What the browser says after the face or the finger. ARTA.SSO checks all of it"""
+
+
+class PasskeyIn(Input):
+    passkey: Signed
+
+
+class PasskeyOut(Output):
+    """A device, or an account such as iCloud, that opens this one with a face"""
+
+    id: int
+    device: str | None
+    """Where it was made. Empty when it was in another one, such as with a phone"""
+    is_synced: bool
+    """If it goes to the other devices of the person"""
+    created_at: datetime
+    used_at: datetime | None
+
+
+Proof = Literal["passkey", "password", "email"]
+
+
+class Confirmation(Output):
+    """If the person showed who they are a moment ago, or how they can."""
+
+    is_confirmed: bool
+    ways: list[Proof]
+
+
+class ConfirmationIn(Input):
+    passkey: Signed | None = None
+    password: Annotated[str | None, Field(min_length=1, max_length=128)] = None
+    email_code: Annotated[str | None, Field(pattern=r"^[0-9]{1,20}$")] = None
+
+    def is_one(self) -> bool:
+        """Not a validator, as its error would have the password"""
+        proofs = (self.passkey, self.password, self.email_code)
+        return sum(proof is not None for proof in proofs) == 1
+
+
+class ChangedPasswordIn(Input):
+    password: Annotated[str, Field(min_length=8, max_length=128)]
+
+
 class ArtaLogin(Output):
     authorize_url: str
     client_id: str
@@ -90,6 +135,8 @@ class LoginMethods(Output):
     github: ArtaLogin | None = None
     arta: ArtaLogin | None = None
     """Where to send the person, in each one"""
+    passkey: Literal["everyone", "some"] | None = None
+    """Who can log in with a face or a finger, as the page doesn't know who is there"""
     registration: Literal["list", "nobody", "full"] | None = None
     """Who can't create an account now. Empty when everyone can"""
 

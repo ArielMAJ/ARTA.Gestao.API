@@ -22,6 +22,9 @@ WITH_VISITOR = {
     "/auth/external/open",
     "/auth/external/create",
     "/auth/external/connect",
+    "/auth/passkeys",
+    "/auth/passkeys/login",
+    "/auth/password",
 }
 
 

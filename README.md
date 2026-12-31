@@ -59,6 +59,7 @@ They are in [.env.example](.env.example), with what each one does. Without `ARTA
 | `devices` | The page with where the account is open, to log out of there |
 | `glass-bar` | The new menu of a phone: a glass bar over the pages |
 | `glass-menu` | The new menu of a computer: a glass panel that can have only the icons |
+| `passkeys` | Logging in with Face ID, a finger or the code of a device, the page with them, and changing the password inside the app after confirming who is there |
 | `plans` | The plans and their limits, the bars of what was used, and choosing if the credits are used |
 
 ## Releases
