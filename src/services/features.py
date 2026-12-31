@@ -4,6 +4,7 @@ someone turns them on. To add one, write it here and ask `has` where it matters.
 """
 
 import time
+from typing import Literal
 
 import httpx
 from loguru import logger
@@ -20,6 +21,7 @@ SUPPORT = "support"
 DEVICES = "devices"
 GLASS_BAR = "glass-bar"
 GLASS_MENU = "glass-menu"
+PASSKEYS = "passkeys"
 
 # With what each one needs. Turning that off turns it off too
 FEATURES: dict[str, str | None] = {
@@ -31,11 +33,14 @@ FEATURES: dict[str, str | None] = {
     DEVICES: None,
     GLASS_BAR: None,
     GLASS_MENU: None,
+    PASSKEYS: None,
 }
 
 MAX_REMEMBERED = 1000
 _VISITOR = ""
 _answers: dict[str, tuple[float, frozenset[str]]] = {}
+_everyone: set[str] = set()
+"""The ones that are on whoever the person is"""
 
 
 async def active(email: str = _VISITOR) -> frozenset[str]:
@@ -52,11 +57,15 @@ async def active(email: str = _VISITOR) -> frozenset[str]:
         response = await _flags(
             "POST", "/ofrep/v1/evaluate/flags", json={"context": context}
         )
+        flags = response.json()["flags"]
         on = {
             flag["key"]
-            for flag in response.json()["flags"]
+            for flag in flags
             if (flag["value"] if email else flag["reason"] != "DISABLED")
         }
+        if not email:
+            _everyone.clear()
+            _everyone.update(flag["key"] for flag in flags if flag["value"])
         known = frozenset(
             key for key, needs in FEATURES.items() if {key, needs or key} <= on
         )
@@ -70,6 +79,13 @@ async def active(email: str = _VISITOR) -> frozenset[str]:
 
 async def has(email: str, key: str) -> bool:
     return key in await active(email)
+
+
+async def reach(key: str) -> Literal["everyone", "some"] | None:
+    """For a page that doesn't know yet who is there."""
+    if not await has(_VISITOR, key):
+        return None
+    return "everyone" if key in _everyone else "some"
 
 
 async def require(email: str, key: str) -> None:

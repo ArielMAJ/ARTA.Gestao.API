@@ -26,6 +26,8 @@ LIMITS: dict[str, tuple[int, int]] = {
     "change": (120, MINUTE),
     "login": (10, 15 * MINUTE),
     "login-address": (100, 15 * MINUTE),
+    # Pages that ask what a device has to sign
+    "passkey": (200, 15 * MINUTE),
     "register": (20, HOUR),
     "emails": (20, HOUR),
     "links": (60, HOUR),

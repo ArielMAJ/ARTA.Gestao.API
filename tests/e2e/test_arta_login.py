@@ -35,6 +35,7 @@ async def test_the_types_of_login(client_of, world):
         "google": google,
         "apple": None,
         "github": github,
+        "passkey": None,
         "registration": None,
     }
     # Everyone who opens the page asks for it, and ARTA.SSO only hears it once
@@ -52,6 +53,7 @@ async def test_the_page_of_the_login_opens_without_arta(client_of, world, answer
         "google": None,
         "apple": None,
         "github": None,
+        "passkey": None,
         "registration": None,
     }
 
