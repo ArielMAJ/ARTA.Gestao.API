@@ -56,6 +56,7 @@ They are in [.env.example](.env.example), with what each one does. Without `ARTA
 | `emails` | Every email. Nobody has to confirm the address, choosing another password disappears, and invitations go by link |
 | `ai-assistant` | The assistant in the app, which also reads photos and audios |
 | `mcp` | The connections of other assistants, also the ones that already exist |
+| `devices` | The page with where the account is open, to log out of there |
 | `plans` | The plans and their limits, the bars of what was used, and choosing if the credits are used |
 
 ## Releases

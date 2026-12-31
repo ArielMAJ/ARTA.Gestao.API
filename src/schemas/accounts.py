@@ -60,6 +60,22 @@ Provider = Literal["google", "apple", "github", "arta"]
 """Accounts of somewhere else that open the ones of here"""
 
 
+class OpenLogin(Output):
+    """One place where the account is open"""
+
+    id: str
+    device: str | None
+    location: str | None
+    started_at: int | None
+    """In seconds, as the next one"""
+    used_at: int
+    is_this: bool
+
+
+class LoginsToEnd(Input):
+    this_too: bool = False
+
+
 class ArtaLogin(Output):
     authorize_url: str
     client_id: str

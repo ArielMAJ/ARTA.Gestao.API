@@ -1,6 +1,6 @@
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, Path, Request
 
 from src.exceptions.errors import ApiError, NotLoggedIn, Unavailable
 from src.schemas.accounts import (
@@ -13,7 +13,9 @@ from src.schemas.accounts import (
     EmailIn,
     LoginIn,
     LoginMethods,
+    LoginsToEnd,
     NewPasswordIn,
+    OpenLogin,
     ProviderIn,
     RegisterIn,
     TokenIn,
@@ -57,6 +59,33 @@ async def log_out(authorization: Authorization = "") -> None:
     """The token stops working, wherever there is a copy of it."""
     if authorization.startswith("Bearer "):
         await sso.log_out(authorization)
+
+
+async def _own_devices(user: AnyUser) -> None:
+    await features.require(user.email, features.DEVICES)
+
+
+OwnDevices = Depends(_own_devices)
+
+
+@router.get("/logins", dependencies=[OwnDevices])
+async def get_logins(authorization: Authorization) -> list[OpenLogin]:
+    """Where the account is open."""
+    return await sso.logins(authorization)
+
+
+@router.delete("/logins/{login_id}", status_code=204, dependencies=[OwnDevices])
+async def end_login(
+    login_id: Annotated[str, Path(pattern=r"^[0-9a-f]{32}$")],
+    authorization: Authorization,
+) -> None:
+    await sso.end_login(login_id, authorization)
+
+
+@router.post("/logins/end", status_code=204, dependencies=[OwnDevices])
+async def end_logins(which: LoginsToEnd, authorization: Authorization) -> None:
+    """Every one except the one in use, or this one too."""
+    await sso.end_logins(which.this_too, authorization)
 
 
 @router.post("/register")

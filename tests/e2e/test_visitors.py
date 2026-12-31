@@ -42,8 +42,10 @@ async def test_who_creates_an_account(client_of, heard, monkeypatch):
         "x-person-location": "S%C3%A3o%20Paulo%2C%20SP%2C%20BR",
         "x-person-device": "Mozilla/5.0%20%28Android%2016%29",
     }
-    # Only what creates or connects an account has to know it
-    assert heard["/auth/token"] == {}
+    # And who logs in, to recognize the device later. Nothing else has to know it
+    assert heard["/auth/token"] == heard["/user/register"]
+    others = heard.keys() - {"/user/register", "/auth/token"}
+    assert not any(heard[path] for path in others)
 
 
 async def test_without_a_proxy_nobody_can_lie(client_of, heard):
