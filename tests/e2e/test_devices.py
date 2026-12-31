@@ -25,7 +25,8 @@ def sso(world):
 
 async def test_the_list_and_ending_them(office, sso):
     assert (await office.staff.get("/auth/logins")).json() == [LOGIN]
-    assert (await office.staff.delete(ONE)).status_code == 204
+    ended = await office.staff.delete(ONE)
+    assert ended.status_code == 204
     for given in ({}, {"this_too": True}):
         answer = await office.staff.post("/auth/logins/end", json=given)
         assert answer.status_code == 204
@@ -81,5 +82,6 @@ async def test_the_login_says_which_device_it_is(client_of, world, monkeypatch):
     client = client_of(None)
     body = {"email": "ana@example.com", "password": "Secret#123"}
     headers = {"User-Agent": "Chrome Android"}
-    assert (await client.post("/auth/login", json=body, headers=headers)).is_success
+    answer_of_api = await client.post("/auth/login", json=body, headers=headers)
+    assert answer_of_api.is_success
     assert seen == {"/auth/token": "Chrome%20Android"}

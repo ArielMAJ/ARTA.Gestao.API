@@ -102,6 +102,9 @@ async def logins(authorization: str) -> list[OpenLogin]:
 
 
 async def end_login(login_id: str, authorization: str) -> None:
+    # It becomes a part of an address
+    if not login_id.isalnum():
+        raise ValueError("That isn't the id of a login")
     path = f"/auth/logins/{login_id}"
     _expect(await _sso("DELETE", path, authorization=authorization), "/auth/logins/id")
 
