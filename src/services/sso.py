@@ -9,13 +9,15 @@ from loguru import logger
 
 from src.config.env import Config
 from src.exceptions.errors import ApiError, Forbidden, NotLoggedIn, TooMany, Unavailable
-from src.schemas.accounts import TokenOut
+from src.schemas.accounts import OpenLogin, TokenOut
 from src.schemas.visits import Visit
 from src.services.arta import ask
 from src.utils.visitors import visitor
 
-# What ARTA.SSO tells the owner about. Nothing else needs to know who is asking.
-CREATE_OR_CONNECT = {
+# What ARTA.SSO tells the owner about, or shows in the list of where an account is open.
+# Nothing else needs to know who is asking.
+WITH_VISITOR = {
+    "/auth/token",
     "/user/register",
     "/auth/external/open",
     "/auth/external/create",
@@ -90,6 +92,23 @@ async def log_out(authorization: str) -> None:
     # 401 is one that had already ended
     if response.status_code != 401:
         _expect(response, "/auth/logout")
+
+
+async def logins(authorization: str) -> list[OpenLogin]:
+    """Where the account is open."""
+    response = await _sso("GET", "/auth/logins", authorization=authorization)
+    _expect(response, "/auth/logins")
+    return [OpenLogin(**login) for login in response.json()]
+
+
+async def end_login(login_id: str, authorization: str) -> None:
+    path = f"/auth/logins/{login_id}"
+    _expect(await _sso("DELETE", path, authorization=authorization), "/auth/logins/id")
+
+
+async def end_logins(this_too: bool, authorization: str) -> None:
+    path, body = "/auth/logins/end", {"this_too": this_too}
+    _expect(await _sso("POST", path, authorization=authorization, json=body), path)
 
 
 async def register(
@@ -223,7 +242,7 @@ async def _sso(
     authorization: str = "",
     **body: object,
 ) -> httpx.Response:
-    headers = dict(visitor.get() or {}) if path in CREATE_OR_CONNECT else {}
+    headers = dict(visitor.get() or {}) if path in WITH_VISITOR else {}
     if language:
         headers["Accept-Language"] = language
     if authorization:

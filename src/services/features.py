@@ -17,6 +17,7 @@ ASSISTANT = "ai-assistant"
 MCP = "mcp"
 PLANS = "plans"
 SUPPORT = "support"
+DEVICES = "devices"
 
 # With what each one needs. Turning that off turns it off too
 FEATURES: dict[str, str | None] = {
@@ -25,6 +26,7 @@ FEATURES: dict[str, str | None] = {
     MCP: None,
     PLANS: None,
     SUPPORT: None,
+    DEVICES: None,
 }
 
 MAX_REMEMBERED = 1000
