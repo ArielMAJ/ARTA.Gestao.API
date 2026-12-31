@@ -18,6 +18,7 @@ MCP = "mcp"
 PLANS = "plans"
 SUPPORT = "support"
 DEVICES = "devices"
+GLASS_BAR = "glass-bar"
 
 # With what each one needs. Turning that off turns it off too
 FEATURES: dict[str, str | None] = {
@@ -27,6 +28,7 @@ FEATURES: dict[str, str | None] = {
     PLANS: None,
     SUPPORT: None,
     DEVICES: None,
+    GLASS_BAR: None,
 }
 
 MAX_REMEMBERED = 1000

@@ -57,6 +57,7 @@ They are in [.env.example](.env.example), with what each one does. Without `ARTA
 | `ai-assistant` | The assistant in the app, which also reads photos and audios |
 | `mcp` | The connections of other assistants, also the ones that already exist |
 | `devices` | The page with where the account is open, to log out of there |
+| `glass-bar` | The new menu: a glass bar on a phone and one that collapses on a computer |
 | `plans` | The plans and their limits, the bars of what was used, and choosing if the credits are used |
 
 ## Releases
