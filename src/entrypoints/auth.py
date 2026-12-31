@@ -30,7 +30,7 @@ router = APIRouter(prefix="/auth", tags=["Login"])
 Address = Annotated[str, Depends(address_of)]
 
 
-async def _require_emails(email: str = "") -> None:
+async def require_emails(email: str = "") -> None:
     if not await features.has(email, features.EMAILS):
         raise Unavailable(code="EMAILS_UNAVAILABLE")
 
@@ -113,14 +113,14 @@ async def register(
 async def send_confirmation(
     user: AnyUser, language: Language, authorization: Authorization
 ) -> None:
-    await _require_emails(user.email)
+    await require_emails(user.email)
     await consume("emails", user.id)
     await sso.send_confirmation(authorization, language)
 
 
 @router.post("/email-confirmation/confirm", status_code=204)
 async def confirm_email(link: TokenIn, address: Address) -> None:
-    await _require_emails()
+    await require_emails()
     await consume("links", address)
     await sso.confirm_email(link.token)
 
@@ -130,7 +130,7 @@ async def ask_new_password(
     request: EmailIn, address: Address, language: Language
 ) -> None:
     """Ends the same way whether or not there is an account with this email."""
-    await _require_emails()
+    await require_emails()
     await consume("emails", address)
     if await features.has(request.email, features.EMAILS):
         await sso.ask_new_password(request.email, language)
@@ -140,7 +140,7 @@ async def ask_new_password(
 async def choose_password(
     new: NewPasswordIn, address: Address, language: Language
 ) -> None:
-    await _require_emails()
+    await require_emails()
     await consume("links", address)
     await sso.choose_password(new.token, new.password, language)
 
@@ -186,7 +186,7 @@ async def connect_arta(given: ArtaProofIn, address: Address) -> TokenOut:
 
 @router.post("/arta/code", status_code=204)
 async def send_code(given: ArtaTicketIn, address: Address) -> None:
-    await _require_emails()
+    await require_emails()
     await consume("emails", address)
     await arta_login.send_code(given.ticket)
 

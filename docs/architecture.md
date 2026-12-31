@@ -76,6 +76,33 @@ whatever the browser sends, and it has to be in the panel of ARTA.SSO.
 When an account is created or connected, ARTA.SSO also gets the address, place and device of the person, for the email
 about new accounts. They aren't kept here.
 
+### Logging in with Face ID or a finger
+
+With the flag `passkeys`. The device keeps the key, ARTA.SSO keeps its public half and checks everything, and this API
+only passes what the browser said (`services/passkeys.py`).
+
+```mermaid
+sequenceDiagram
+    actor P as Person
+    participant W as App
+    participant A as API
+    participant S as ARTA.SSO
+    W->>A: POST /auth/passkeys/login/options
+    A->>S: the same, with the key of the app
+    S-->>W: something random to sign, for 5 minutes
+    W->>P: the window of the phone or of the browser
+    P-->>W: the face or the finger
+    W->>A: POST /auth/passkeys/login: what was signed
+    A->>S: the same
+    S-->>A: login, and only now it is known who it is
+    A->>A: does this person have the flag? If not, ends the login
+    A-->>W: login, as the one of a password
+```
+
+Adding a device and choosing another password (`/auth/password`) need the person to be there, as a login can last for
+months: ARTA.SSO asks for a login or a confirmation of the last 10 minutes. `/auth/confirmation` says how to confirm, and
+does it with a passkey, the password or a code by email. What goes wrong there is never a 401, which would end the login.
+
 ### What the backoffice does here
 
 Who takes care of the platform works in ARTA.Backoffice, which asks `/admin/*` with a key that no app has. Only the

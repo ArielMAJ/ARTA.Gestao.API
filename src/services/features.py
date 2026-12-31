@@ -20,6 +20,7 @@ SUPPORT = "support"
 DEVICES = "devices"
 GLASS_BAR = "glass-bar"
 GLASS_MENU = "glass-menu"
+PASSKEYS = "passkeys"
 
 # With what each one needs. Turning that off turns it off too
 FEATURES: dict[str, str | None] = {
@@ -31,6 +32,7 @@ FEATURES: dict[str, str | None] = {
     DEVICES: None,
     GLASS_BAR: None,
     GLASS_MENU: None,
+    PASSKEYS: None,
 }
 
 MAX_REMEMBERED = 1000
