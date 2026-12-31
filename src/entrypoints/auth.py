@@ -147,7 +147,9 @@ async def choose_password(
 
 @router.get("/methods")
 async def get_methods() -> LoginMethods:
-    return await arta_login.methods()
+    found = await arta_login.methods()
+    reach = await features.reach(features.PASSKEYS)
+    return found.model_copy(update={"passkey": reach})
 
 
 @router.post("/arta")

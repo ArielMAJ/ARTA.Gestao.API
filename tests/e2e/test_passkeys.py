@@ -215,3 +215,19 @@ async def test_too_many_pages(on, client_of, monkeypatch):
         for _ in range(3)
     ]
     assert asked == [200, 200, 429]
+
+
+async def test_the_page_of_the_login_knows_who_has_it(world, client_of, monkeypatch):
+    nobody = client_of(None)
+    world.sso["/auth/methods"] = ok({"methods": ["password"]})
+
+    async def reach():
+        world.turn_off("nothing")  # Forgets what was answered
+        return (await nobody.get("/auth/methods")).json()["passkey"]
+
+    assert await reach() is None
+    world.turn_on("passkeys")
+    assert await reach() == "everyone"
+    only_some = {"key": "passkeys", "value": False, "reason": "TARGETING_MATCH"}
+    monkeypatch.setattr(world, "_flags", lambda _: ok({"flags": [only_some]}))
+    assert await reach() == "some"

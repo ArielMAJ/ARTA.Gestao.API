@@ -135,6 +135,8 @@ class LoginMethods(Output):
     github: ArtaLogin | None = None
     arta: ArtaLogin | None = None
     """Where to send the person, in each one"""
+    passkey: Literal["everyone", "some"] | None = None
+    """Who can log in with a face or a finger, as the page doesn't know who is there"""
     registration: Literal["list", "nobody", "full"] | None = None
     """Who can't create an account now. Empty when everyone can"""
 
